@@ -47,6 +47,8 @@ export class BoardManager extends Component {
     private drawPileNode: Node | null = null;
     private drawCountLabel: Label | null = null;
     private drawStackGfx: Graphics | null = null;
+    private drawRecycleIcon: Node | null = null;
+    private drawBaseBackNode: Node | null = null;
 
     private boardLayer!: Node;
     private cardLayer!: Node;
@@ -135,8 +137,15 @@ export class BoardManager extends Component {
         this.clearHints();
         this.undoManager.clear();
 
-        // Clear existing card nodes
+        // Clear existing card nodes (preserve drawCountBadgeNode inside cardLayer!)
+        const badgeRef = this.drawCountBadgeNode;
+        if (badgeRef && badgeRef.parent === this.cardLayer) {
+            badgeRef.removeFromParent();
+        }
         this.cardLayer.removeAllChildren();
+        if (badgeRef && badgeRef.isValid) {
+            this.cardLayer.addChild(badgeRef);
+        }
         this.cardNodes.clear();
         this.cardComps.clear();
 
@@ -288,11 +297,11 @@ export class BoardManager extends Component {
 
             pendingAnims++;
             node.setPosition(prevPos);
-            node.setSiblingIndex(this.cardLayer.children.length - 1);
 
             if (faceChanged && prevFace === true && comp.data.faceUp === false) {
-                // Keep the next card-back stationary underneath so blue recycle icon NEVER flashes
                 if (comp.zone === 'draw') {
+                    // Draw pile card returning from waste: keep next card-back stationary underneath
+                    // and lift the returning card cleanly on top!
                     const drawIds = this.drawPile.getDrawPile();
                     if (drawIds.length >= 2) {
                         const underId = drawIds[drawIds.length - 2];
@@ -307,29 +316,48 @@ export class BoardManager extends Component {
                             underNode.setSiblingIndex(0);
                         }
                     }
+                    node.setSiblingIndex(this.cardLayer.children.length - 1);
+                    comp.data.faceUp = true;
+                    comp.refreshVisual(undefined, undefined, false);
+                    this.animator.drawFlipToWaste(
+                        node,
+                        prevPos.x,
+                        prevPos.y,
+                        targetPos.x,
+                        targetPos.y,
+                        () => {
+                            comp.data.faceUp = false;
+                            comp.refreshVisual(undefined, undefined, false);
+                        },
+                        () => {
+                            node.setScale(1, 1, 1);
+                            node.angle = 0;
+                            node.setPosition(targetPos);
+                            finishOne();
+                        }
+                    );
+                } else {
+                    // Tableau card underneath flipping back face-down:
+                    // KEEP ITS LOWER Z-ORDER (do NOT lift above returning card like Fishing!)
+                    comp.data.faceUp = true;
+                    comp.refreshVisual(undefined, undefined, false);
+                    this.animator.flipReveal(
+                        node,
+                        () => {
+                            comp.data.faceUp = false;
+                            comp.refreshVisual(undefined, undefined, false);
+                        },
+                        () => {
+                            node.setScale(1, 1, 1);
+                            node.angle = 0;
+                            node.setPosition(targetPos);
+                            finishOne();
+                        }
+                    );
                 }
-                // Reverse flip (face-up -> face-down back onto Draw Pile or tableau)
-                comp.data.faceUp = true;
-                comp.refreshVisual(undefined, undefined, false);
-                this.animator.drawFlipToWaste(
-                    node,
-                    prevPos.x,
-                    prevPos.y,
-                    targetPos.x,
-                    targetPos.y,
-                    () => {
-                        comp.data.faceUp = false;
-                        comp.refreshVisual(undefined, undefined, false);
-                    },
-                    () => {
-                        node.setScale(1, 1, 1);
-                        node.angle = 0;
-                        node.setPosition(targetPos);
-                        finishOne();
-                    }
-                );
             } else {
-                // Smooth eased reverse glide back to homePos
+                // Moving/returning card (e.g. Fishing gliding back onto its column): ALWAYS ON TOP!
+                node.setSiblingIndex(this.cardLayer.children.length - 1);
                 this.animator.returnTo(node, targetPos.x, targetPos.y, () => {
                     node.setScale(1, 1, 1);
                     node.setPosition(targetPos);
@@ -437,6 +465,26 @@ export class BoardManager extends Component {
         arrowLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         arrowLbl.verticalAlign = Label.VerticalAlign.CENTER;
         dp.addChild(arrowNode);
+        this.drawRecycleIcon = arrowNode;
+
+        // Stationary solid coral-orange card back filler shown whenever drawIds.length > 0
+        // so the blue empty slot & recycle (↻) icon can NEVER flash during deals or Undos!
+        const filler = new Node('DrawStationaryBack');
+        filler.layer = Layers.Enum.UI_2D;
+        filler.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+        const fComp = filler.addComponent(Card);
+        fComp.init({
+            id: '__draw_filler__',
+            type: 'word',
+            categoryId: '',
+            categoryName: '',
+            word: '',
+            faceUp: false,
+            totalInCategory: 0,
+        }, this.layout.cardWidth, this.layout.cardHeight);
+        filler.on(Node.EventType.TOUCH_END, () => this.onDrawPileTapped());
+        this.boardLayer.addChild(filler);
+        this.drawBaseBackNode = filler;
 
         // Exact flush white corner count tab tucked seamlessly into bottom-left border of Draw Pile (Screenshot 2!)
         const badgeW = 86;
@@ -475,7 +523,9 @@ export class BoardManager extends Component {
         this.drawCountLabel.verticalAlign = Label.VerticalAlign.CENTER;
         badgeNode.addChild(cntLblNode);
         badgeNode.on(Node.EventType.TOUCH_END, () => this.onDrawPileTapped());
-        this.overlayLayer.addChild(badgeNode);
+        // Add badge to cardLayer so at rest it sits on top of the Draw Pile,
+        // AND any lifted/dragged card naturally renders ABOVE the badge (no "48" overlap!).
+        this.cardLayer.addChild(badgeNode);
         this.drawCountBadgeNode = badgeNode;
 
         dp.on(Node.EventType.TOUCH_END, () => this.onDrawPileTapped());
@@ -1032,6 +1082,12 @@ export class BoardManager extends Component {
         if (this.drawCountLabel) {
             this.drawCountLabel.string = String(drawIds.length);
         }
+        if (this.drawRecycleIcon) {
+            this.drawRecycleIcon.active = drawIds.length === 0;
+        }
+        if (this.drawBaseBackNode) {
+            this.drawBaseBackNode.active = drawIds.length > 0;
+        }
         this.updateDrawStackThickness(drawIds.length);
         if (drawIds.length > 0) {
             const topDrawId = drawIds[drawIds.length - 1];
@@ -1050,7 +1106,7 @@ export class BoardManager extends Component {
         }
         if (this.drawCountBadgeNode) {
             this.drawCountBadgeNode.active = drawIds.length > 0;
-            this.drawCountBadgeNode.setSiblingIndex(this.overlayLayer.children.length - 1);
+            this.drawCountBadgeNode.setSiblingIndex(sib++);
         }
 
         // 4. Waste pile fan: MAX 3 cards visible!
