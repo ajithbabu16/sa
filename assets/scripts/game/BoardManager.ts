@@ -222,11 +222,111 @@ export class BoardManager extends Component {
             return;
         }
         this.clearHints();
+
+        // 1. Capture current visible positions & face states BEFORE restoring snapshot
+        const oldPositions = new Map<string, Vec3>();
+        const oldFaceUp = new Map<string, boolean>();
+        const oldZone = new Map<string, string>();
+        this.cardNodes.forEach((n, id) => {
+            const c = this.cardComps.get(id);
+            if (n.active && c) {
+                oldPositions.set(id, n.position.clone());
+                oldFaceUp.set(id, c.data.faceUp);
+                oldZone.set(id, c.zone);
+            }
+        });
+
+        // 2. Restore logical snapshot & lay out final resting positions (homePos)
         this.restoreSnapshot(snap);
         this.refreshAllVisuals();
         this.updateHUD();
         SoundManager.playUndo();
-        this.uiManager.showToast('Move undone', 0.9);
+
+        // 3. Play exact smooth reverse animations for every card that moved or flipped!
+        let animatedCount = 0;
+        const finishCheck = () => {
+            animatedCount--;
+            if (animatedCount <= 0) {
+                this.isBusy = false;
+            }
+        };
+
+        this.cardNodes.forEach((node, id) => {
+            const comp = this.cardComps.get(id);
+            if (!node.active || !comp) return;
+
+            const prevPos = oldPositions.get(id);
+            const prevFace = oldFaceUp.get(id);
+            const targetPos = comp.homePos.clone();
+
+            if (!prevPos) return;
+
+            const dist = Math.hypot(prevPos.x - targetPos.x, prevPos.y - targetPos.y);
+            const faceChanged = prevFace !== undefined && prevFace !== comp.data.faceUp;
+
+            if (dist < 4 && !faceChanged) return;
+
+            animatedCount++;
+            node.setPosition(prevPos);
+            node.setSiblingIndex(this.cardLayer.children.length - 1);
+
+            if (faceChanged && prevFace === true && comp.data.faceUp === false) {
+                // If returning back onto the Draw Pile and more cards remain underneath, keep the
+                // next card-back visible & stationary so the blue recycle (↻) icon NEVER flashes!
+                if (comp.zone === 'draw') {
+                    const drawIds = this.drawPile.getDrawPile();
+                    if (drawIds.length >= 2) {
+                        const underId = drawIds[drawIds.length - 2];
+                        const underNode = this.cardNodes.get(underId);
+                        const underComp = this.cardComps.get(underId);
+                        if (underNode && underComp) {
+                            underNode.active = true;
+                            underComp.zone = 'draw';
+                            underComp.data.faceUp = false;
+                            underComp.refreshVisual(undefined, undefined, false);
+                            underNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+                            underNode.setSiblingIndex(0);
+                        }
+                    }
+                }
+                // Reverse flip (face-up -> face-down back onto Draw Pile or tableau!)
+                comp.data.faceUp = true;
+                comp.refreshVisual(undefined, undefined, false);
+                this.animator.drawFlipToWaste(
+                    node,
+                    prevPos.x,
+                    prevPos.y,
+                    targetPos.x,
+                    targetPos.y,
+                    () => {
+                        comp.data.faceUp = false;
+                        comp.refreshVisual(undefined, undefined, false);
+                    },
+                    () => {
+                        node.setScale(1, 1, 1);
+                        node.angle = 0;
+                        node.setPosition(targetPos);
+                        finishCheck();
+                    }
+                );
+            } else {
+                // Smooth reverse glide back to homePos
+                this.animator.returnTo(node, targetPos.x, targetPos.y, () => {
+                    node.setScale(1, 1, 1);
+                    node.setPosition(targetPos);
+                    finishCheck();
+                });
+            }
+        });
+
+        if (animatedCount > 0) {
+            this.isBusy = true;
+            // Safety unlock + final z-order resync after reverse animations finish
+            this.scheduleOnce(() => {
+                this.isBusy = false;
+                this.refreshAllVisuals();
+            }, 0.42);
+        }
     }
 
     public triggerHint(): void {

@@ -29,7 +29,7 @@
   "useSplashScreen": false,
   "packages": {
     "android": {
-      "packageName": "com.solitaire.associations.journey",
+      "packageName": "com.quriousbit.solitairejourney",
       "orientation": {
         "portrait": true,
         "upsideDown": false,
