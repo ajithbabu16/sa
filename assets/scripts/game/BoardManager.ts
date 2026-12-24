@@ -1,4 +1,4 @@
-import { _decorator, Color, Component, Graphics, Label, Layers, Node, tween, UITransform, Vec3 } from 'cc';
+import { _decorator, Color, Component, Graphics, Label, Layers, Node, Tween, tween, UITransform, Vec3 } from 'cc';
 import { AssociationEngine } from './AssociationEngine';
 import { Card } from './Card';
 import { CardPlacementAnimator } from './CardPlacementAnimator';
@@ -46,6 +46,7 @@ export class BoardManager extends Component {
     private tableauSlotNodes: Node[] = [];
     private drawPileNode: Node | null = null;
     private drawCountLabel: Label | null = null;
+    private drawStackGfx: Graphics | null = null;
 
     private boardLayer!: Node;
     private cardLayer!: Node;
@@ -116,6 +117,7 @@ export class BoardManager extends Component {
             {
                 canDragCard: (card) => this.getMovableStackForCard(card),
                 onCardTapped: (card, stackIds) => this.handleCardTap(card, stackIds),
+                onStackDragging: (card, stackIds, worldPos) => this.handleStackDragging(card, stackIds, worldPos),
                 onStackDropped: (card, stackIds, worldPos) => this.handleStackDrop(card, stackIds, worldPos),
                 onDrawCardTapped: () => this.onDrawPileTapped(),
             },
@@ -283,6 +285,14 @@ export class BoardManager extends Component {
             this.tableauSlotNodes.push(tabSlot);
         }
 
+        // 3D stacked card thickness under the Draw Pile (dynamically thins as cards are drawn!)
+        const stackNode = new Node('DrawStackThickness');
+        stackNode.layer = Layers.Enum.UI_2D;
+        stackNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, -1);
+        stackNode.addComponent(UITransform).setContentSize(this.layout.cardWidth + 16, this.layout.cardHeight + 64);
+        this.drawStackGfx = stackNode.addComponent(Graphics);
+        this.boardLayer.addChild(stackNode);
+
         // Draw pile slot (upper right)
         const dp = new Node('DrawPile');
         dp.layer = Layers.Enum.UI_2D;
@@ -308,29 +318,26 @@ export class BoardManager extends Component {
         arrowLbl.verticalAlign = Label.VerticalAlign.CENTER;
         dp.addChild(arrowNode);
 
-        // Count badge placed on overlayLayer so it ALWAYS stays visible on top of the orange Draw Pile card
+        // Clean white corner count badge tucked inside bottom-left of Draw Pile (matches Screenshot 2!)
         const badgeNode = new Node('DrawCountBadge');
         badgeNode.layer = Layers.Enum.UI_2D;
         badgeNode.setPosition(
-            this.layout.drawPileX - this.layout.cardWidth * 0.5 + 42,
-            this.layout.drawPileY - this.layout.cardHeight * 0.5 + 46,
+            this.layout.drawPileX - this.layout.cardWidth * 0.5 + 38,
+            this.layout.drawPileY - this.layout.cardHeight * 0.5 + 38,
             15
         );
-        badgeNode.addComponent(UITransform).setContentSize(82, 72);
+        badgeNode.addComponent(UITransform).setContentSize(76, 66);
         const bg = badgeNode.addComponent(Graphics);
-        bg.fillColor = new Color(255, 248, 233, 255);
-        bg.strokeColor = new Color(216, 180, 120, 255);
-        bg.lineWidth = 4;
-        bg.roundRect(-41, -36, 82, 72, 22);
+        bg.fillColor = Color.WHITE;
+        bg.roundRect(-38, -33, 76, 66, 20);
         bg.fill();
-        bg.stroke();
         const cntLblNode = new Node('CountLabel');
         cntLblNode.layer = Layers.Enum.UI_2D;
-        cntLblNode.addComponent(UITransform).setContentSize(76, 64);
+        cntLblNode.addComponent(UITransform).setContentSize(72, 58);
         this.drawCountLabel = cntLblNode.addComponent(Label);
         this.drawCountLabel.fontSize = 40;
         this.drawCountLabel.isBold = true;
-        this.drawCountLabel.color = new Color(128, 92, 60, 255);
+        this.drawCountLabel.color = new Color(118, 72, 34, 255);
         this.drawCountLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
         this.drawCountLabel.verticalAlign = Label.VerticalAlign.CENTER;
         badgeNode.addChild(cntLblNode);
@@ -406,12 +413,54 @@ export class BoardManager extends Component {
         if (res.action === 'draw' && res.cardId) {
             SoundManager.playCardDraw();
             const card = this.deck.getCard(res.cardId);
-            if (card) card.faceUp = true;
+            if (!card) return;
+
+            // Temporarily keep drawn card face-down so flip animation reveals face cleanly at midpoint!
+            card.faceUp = false;
+            const wasteIds = this.drawPile.getWastePile();
+            const stripStep = 76;
+            const rightMostX = this.layout.drawPileX - 356;
+            const visibleCount = Math.min(3, wasteIds.length);
+            const newestTargetX = rightMostX - (visibleCount - 1) * stripStep;
+
             this.refreshAllVisuals();
+
+            // Smoothly slide previous waste cards to their right strip positions
+            for (let i = Math.max(0, wasteIds.length - visibleCount); i < wasteIds.length - 1; i++) {
+                const prevId = wasteIds[i];
+                const prevNode = this.cardNodes.get(prevId);
+                if (!prevNode) continue;
+                const depth = wasteIds.length - 1 - i; // 1 or 2
+                this.animator.slideWasteCard(prevNode, newestTargetX + depth * stripStep, this.layout.wastePileY);
+            }
+
+            // Book-style flip from Draw Pile straight onto the left of the waste fan
             const drawnNode = this.cardNodes.get(res.cardId);
-            if (drawnNode) {
-                drawnNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, 5);
-                this.animator.drawPop(drawnNode, this.layout.wastePileX, this.layout.wastePileY);
+            const drawnComp = this.cardComps.get(res.cardId);
+            if (drawnNode && drawnComp) {
+                drawnNode.active = true;
+                drawnComp.data.faceUp = false;
+                drawnComp.refreshVisual(undefined, undefined, false);
+                drawnNode.setSiblingIndex(this.cardLayer.children.length - 1);
+
+                this.animator.drawFlipToWaste(
+                    drawnNode,
+                    this.layout.drawPileX,
+                    this.layout.drawPileY,
+                    newestTargetX,
+                    this.layout.wastePileY,
+                    () => {
+                        card.faceUp = true;
+                        drawnComp.refreshVisual(undefined, undefined, false);
+                    },
+                    () => {
+                        // Guarantee exact canonical resting state after flip finishes
+                        drawnNode.setScale(1, 1, 1);
+                        drawnNode.angle = 0;
+                        drawnNode.setPosition(newestTargetX, this.layout.wastePileY, 0);
+                        drawnComp.homePos.set(newestTargetX, this.layout.wastePileY, 0);
+                    }
+                );
             }
             this.updateHUD();
             return;
@@ -431,50 +480,61 @@ export class BoardManager extends Component {
     private handleCardTap(card: Card, stackIds: string[]): void {
         if (this.isBusy) return;
         this.clearHints();
-
-        // 1. Gold diamond category card -> auto-place in first empty category slot
-        if (card.data.type === 'category' && stackIds.length === 1) {
-            const emptyIdx = this.categories.findEmptySlotIndex();
-            if (emptyIdx >= 0) {
-                this.executeMoveToCategory(card, stackIds, emptyIdx);
-                return;
-            }
-            this.shakeCard(card.node);
-            this.uiManager.showToast('No empty diamond slot available');
-            return;
+        // Cards move strictly via Drag & Drop (no auto-placement on tap/click).
+        // Show crisp cyan-blue border + shake around canonical homePos + play subtle sound.
+        SoundManager.playInvalid();
+        for (const id of stackIds) {
+            const comp = this.cardComps.get(id);
+            if (comp) comp.setSelected(true);
         }
-
-        // 2. Word card OR matching same-category stack -> auto-place all into matching active category slot
-        if (card.data.type === 'word' && stackIds.length >= 1) {
-            const activeSlot = this.categories.findActiveSlotForCategory(card.data.categoryId);
-            if (activeSlot >= 0 && this.validator.canPlaceOnCategorySlot(stackIds, activeSlot).valid) {
-                this.executeMoveToCategory(card, stackIds, activeSlot);
-                return;
+        this.animator.invalid(card.node, card.homePos.x, card.homePos.y, () => {
+            for (const id of stackIds) {
+                const comp = this.cardComps.get(id);
+                if (comp) comp.setSelected(false);
             }
-        }
+        });
+    }
 
-        // 3. Otherwise try stacking onto matching tableau column
-        const srcCol = card.zone === 'tableau' ? card.zoneIndex : undefined;
-        for (let col = 0; col < 4; col++) {
-            if (col === srcCol) continue;
-            if (!this.columns.isEmpty(col) && this.validator.canPlaceOnTableauColumn(stackIds, col, srcCol).valid) {
-                this.executeMoveToTableau(card, stackIds, col);
-                return;
-            }
-        }
+    /**
+     * Highlights the dragged card(s) with the bright cyan-blue border (#38D4FF) whenever
+     * they overlap halfway or more over a valid category slot or tableau target.
+     */
+    private handleStackDragging(card: Card, stackIds: string[], worldPos: Vec3): void {
+        const ut = this.cardLayer.getComponent(UITransform);
+        const localPos = ut ? ut.convertToNodeSpaceAR(worldPos) : worldPos;
+        let isOverValidTarget = false;
 
-        // 4. Or empty tableau column (only when moving from waste or revealing another card underneath)
-        if (srcCol === undefined || this.columns.getColumn(srcCol).length > stackIds.length) {
-            for (let col = 0; col < 4; col++) {
-                if (this.columns.isEmpty(col) && this.validator.canPlaceOnTableauColumn(stackIds, col, srcCol).valid) {
-                    this.executeMoveToTableau(card, stackIds, col);
-                    return;
+        // Check category slots
+        for (let i = 0; i < this.categorySlotNodes.length; i++) {
+            const slotPos = this.categorySlotNodes[i].position;
+            if (Math.hypot(localPos.x - slotPos.x, localPos.y - slotPos.y) < this.layout.cardWidth * 0.65) {
+                if (this.validator.canPlaceOnCategorySlot(stackIds, i).valid) {
+                    isOverValidTarget = true;
+                    break;
                 }
             }
         }
 
-        this.shakeCard(card.node);
-        this.uiManager.showToast('No matching slot yet — try Hint or Draw Pile', 1.2);
+        // Check tableau columns
+        if (!isOverValidTarget) {
+            const srcCol = card.zone === 'tableau' ? card.zoneIndex : undefined;
+            for (let c = 0; c < this.tableauSlotNodes.length; c++) {
+                const colX = this.getColumnX(c);
+                if (Math.abs(localPos.x - colX) < this.layout.cardWidth * 0.6 && localPos.y < this.layout.categoryRowY - 140) {
+                    if (this.validator.canPlaceOnTableauColumn(stackIds, c, srcCol).valid) {
+                        isOverValidTarget = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (const id of stackIds) {
+            const comp = this.cardComps.get(id);
+            if (comp && comp.isSelected !== isOverValidTarget) {
+                comp.setSelected(isOverValidTarget);
+            }
+        }
     }
 
     private handleStackDrop(card: Card, stackIds: string[], worldPos: Vec3): boolean {
@@ -712,12 +772,19 @@ export class BoardManager extends Component {
 
     private shakeCard(node: Node): void {
         SoundManager.playInvalid();
-        this.animator.invalid(node, node.position.x, node.position.y);
+        const card = node.getComponent(Card);
+        // Always shake around canonical homePos so spam-tapping can NEVER drift the card sideways!
+        const originX = card ? card.homePos.x : node.position.x;
+        const originY = card ? card.homePos.y : node.position.y;
+        this.animator.invalid(node, originX, originY);
     }
 
     private refreshAllVisuals(): void {
-        // Hide all cards first, then position active cards in z-order
+        // Hide all cards first and guarantee clean scale/rotation (no card ever stuck squashed/rotated mid-flip!)
         this.cardNodes.forEach((n) => {
+            Tween.stopAllByTarget(n);
+            n.setScale(1, 1, 1);
+            n.angle = 0;
             n.active = false;
         });
 
@@ -748,6 +815,7 @@ export class BoardManager extends Component {
             comp.data.word = origWord;
 
             node.setPosition(this.categorySlotNodes[i].position.x, this.categorySlotNodes[i].position.y, 0);
+            comp.homePos.set(node.position);
             node.setSiblingIndex(sib++);
         }
 
@@ -768,17 +836,19 @@ export class BoardManager extends Component {
                 comp.zoneIndex = c;
                 comp.refreshVisual();
                 node.setPosition(x, y, 0);
+                comp.homePos.set(node.position);
                 node.setSiblingIndex(sib++);
 
                 y -= comp.data.faceUp ? this.layout.tableauOverlapUp : this.layout.tableauOverlapDown;
             }
         }
 
-        // 3. Draw pile (show top face-down back + count badge)
+        // 3. Draw pile: proportional 3D white/tan stacked edges underneath (rich deck feel for 27, 10, etc.)
         const drawIds = this.drawPile.getDrawPile();
         if (this.drawCountLabel) {
             this.drawCountLabel.string = String(drawIds.length);
         }
+        this.updateDrawStackThickness(drawIds.length);
         if (drawIds.length > 0) {
             const topDrawId = drawIds[drawIds.length - 1];
             const node = this.cardNodes.get(topDrawId);
@@ -790,37 +860,78 @@ export class BoardManager extends Component {
                 comp.data.faceUp = false;
                 comp.refreshVisual();
                 node.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+                comp.homePos.set(node.position);
                 node.setSiblingIndex(sib++);
             }
         }
         if (this.drawCountBadgeNode) {
-            this.drawCountBadgeNode.active = true;
+            this.drawCountBadgeNode.active = drawIds.length > 0;
             this.drawCountBadgeNode.setSiblingIndex(this.overlayLayer.children.length - 1);
         }
 
-        // 4. Waste pile: render up to top 3 revealed cards stacked neatly so the card underneath
-        //    (e.g. Cat under Peony) is ALWAYS visible when dragging the top waste card!
+        // 4. Waste pile fan: MAX 3 cards visible!
+        //    Slides cleanly beside the Draw Pile: 1 card sits right next to Draw Pile,
+        //    2–3 cards fan leftward with slim 76px vertical strips on the right (exact match to multiple card flipping.mp4).
         const wasteIds = this.drawPile.getWastePile();
         const visibleWasteCount = Math.min(3, wasteIds.length);
         const startIdx = wasteIds.length - visibleWasteCount;
+        const stripStep = 76;
+        const rightMostX = this.layout.drawPileX - 356;
+        const newestTargetX = rightMostX - (visibleWasteCount - 1) * stripStep;
+
         for (let i = startIdx; i < wasteIds.length; i++) {
             const wId = wasteIds[i];
             const node = this.cardNodes.get(wId);
             const comp = this.cardComps.get(wId);
             if (!node || !comp) continue;
 
-            const depthFromTop = wasteIds.length - 1 - i; // 0 = top, 1 = underneath, 2 = deeper
+            const depthFromTop = wasteIds.length - 1 - i; // 0 = newest left, 1 = mid vertical, 2 = back vertical
+            const isSidePeek = depthFromTop > 0;
             node.active = true;
             comp.zone = 'waste';
             comp.zoneIndex = 0;
-            comp.data.faceUp = true;
-            comp.refreshVisual();
+            comp.data.faceUp = isSidePeek ? true : comp.data.faceUp;
+            comp.refreshVisual(undefined, undefined, isSidePeek);
             node.setPosition(
-                this.layout.wastePileX - depthFromTop * 26,
+                newestTargetX + depthFromTop * stripStep,
                 this.layout.wastePileY,
                 0
             );
+            comp.homePos.set(node.position);
             node.setSiblingIndex(sib++);
+        }
+    }
+
+    /** Draws stacked 3D white/cream card lips beneath the orange Draw Pile proportional to remaining count. */
+    private updateDrawStackThickness(count: number): void {
+        if (!this.drawStackGfx) {
+            return;
+        }
+        const g = this.drawStackGfx;
+        g.clear();
+        if (count <= 1) {
+            return;
+        }
+        const w = this.layout.cardWidth;
+        const h = this.layout.cardHeight;
+        const r = Math.min(28, w * 0.1);
+        const layers = Math.min(5, Math.max(1, Math.ceil(count / 4)));
+
+        // Subtle drop shadow beneath entire deck
+        const bottomDrop = layers * 7 + 8;
+        g.fillColor = new Color(18, 62, 118, 70);
+        g.roundRect(-w * 0.5 + 4, -h * 0.5 - bottomDrop, w, h, r);
+        g.fill();
+
+        // Stacked crisp white/cream card edges (bottom-most first)
+        for (let i = layers; i >= 1; i--) {
+            const dy = -i * 7;
+            g.fillColor = i % 2 === 0 ? new Color(224, 214, 198, 255) : new Color(252, 248, 240, 255);
+            g.strokeColor = new Color(196, 184, 166, 220);
+            g.lineWidth = 2;
+            g.roundRect(-w * 0.5, -h * 0.5 + dy, w, h, r);
+            g.fill();
+            g.stroke();
         }
     }
 

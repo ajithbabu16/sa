@@ -90,12 +90,66 @@ export class CardPlacementAnimator extends Component {
             .start();
     }
 
-    public flipReveal(card: Node, onMidFlip: () => void, done?: () => void): void {
+    /**
+     * Exact flip curve from user's CardFlipAnimation:
+     * - First half (0.21s, sineIn): scaleX -> 0.025 (edge-on), scaleY -> 0.92 (perspective tuck)
+     * - Midpoint swap: back <-> front while edge-on
+     * - Second half (0.21s, sineOut): scale -> (1, 1, 1) as card slides into waste fan
+     */
+    public drawFlipToWaste(
+        card: Node,
+        startX: number,
+        startY: number,
+        targetX: number,
+        targetY: number,
+        onMidFlip: () => void,
+        done?: () => void
+    ): void {
+        const duration = 0.42;
+        const half = duration * 0.5;
+        const midX = (startX + targetX) * 0.5;
+
+        Tween.stopAllByTarget(card);
+        card.setPosition(startX, startY, 8);
+        card.setScale(1, 1, 1);
+
+        tween(card)
+            .to(
+                half,
+                {
+                    position: new Vec3(midX, startY, 8),
+                    scale: new Vec3(0.025, 0.92, 1),
+                },
+                { easing: 'sineIn' }
+            )
+            .call(() => onMidFlip())
+            .to(
+                half,
+                {
+                    position: new Vec3(targetX, targetY, 8),
+                    scale: new Vec3(1, 1, 1),
+                },
+                { easing: 'sineOut' }
+            )
+            .call(() => done?.())
+            .start();
+    }
+
+    /** Smoothly slides an existing waste card to its right strip slot as a new card flips in on the left. */
+    public slideWasteCard(card: Node, targetX: number, targetY: number): void {
         Tween.stopAllByTarget(card);
         tween(card)
-            .to(0.11, { scale: new Vec3(0.06, 1.04, 1) }, { easing: 'quadIn' })
+            .to(0.22, { position: new Vec3(targetX, targetY, 0), scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+            .start();
+    }
+
+    public flipReveal(card: Node, onMidFlip: () => void, done?: () => void): void {
+        const half = 0.42 * 0.5;
+        Tween.stopAllByTarget(card);
+        tween(card)
+            .to(half, { scale: new Vec3(0.025, 0.92, 1) }, { easing: 'sineIn' })
             .call(() => onMidFlip())
-            .to(0.14, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+            .to(half, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
             .call(() => done?.())
             .start();
     }

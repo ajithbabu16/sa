@@ -8,6 +8,8 @@ export interface CardRenderOptions {
     hinted?: boolean;
     categoryProgressText?: string;
     categoryTitleText?: string;
+    /** When true, card is peeking to the right in the waste fan: render title vertically along right strip. */
+    wasteSidePeek?: boolean;
 }
 
 /**
@@ -39,7 +41,7 @@ export class CardRenderer extends Component {
     private readonly colorGoldBorder = new Color(218, 165, 0, 255);    // Deep gold #DAA500
     private readonly colorShadow = new Color(18, 62, 120, 75);         // Soft blue shadow on playfield
     private readonly colorHint = new Color(255, 224, 64, 255);         // Pulsing gold glow
-    private readonly colorSelected = new Color(72, 226, 255, 255);     // Bright cyan selection border
+    private readonly colorSelected = new Color(56, 212, 255, 255);     // Bright cyan-blue highlight border #38D4FF
     private readonly colorTextDark = new Color(74, 54, 40, 255);       // Warm espresso #4A3628
     private readonly colorTextMuted = new Color(105, 80, 58, 255);
 
@@ -125,6 +127,7 @@ export class CardRenderer extends Component {
         this.mainLabel!.string = '';
         this.topLabel!.string = '';
         this.bottomLabel!.string = '';
+        this.mainLabel!.node.angle = 0;
 
         // Face-down patterned orange card back
         if (!data.faceUp) {
@@ -205,21 +208,45 @@ export class CardRenderer extends Component {
             bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.34, Math.max(10, r - 10));
             bg.fill();
         } else {
-            bg.fillColor = this.colorFaceBg;
-            bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+            // Exact match to Screenshot 2: crisp pure white outer rounded border + warm cream face
+            bg.fillColor = new Color(214, 204, 190, 255); // Subtle lower bevel
+            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
             bg.fill();
 
-            bg.lineWidth = isHighlighted ? 14 : 6;
-            bg.strokeColor = opts.selected
-                ? this.colorSelected
-                : opts.hinted
-                    ? this.colorHint
-                    : this.colorFaceBorder;
-            bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
-            bg.stroke();
+            bg.fillColor = Color.WHITE; // Crisp pure white outer frame
+            bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
+            bg.fill();
+
+            const frame = 12;
+            bg.fillColor = new Color(255, 250, 240, 255); // Smooth warm ivory body
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
+            bg.fill();
+
+            // Soft peach-cream blush near bottom edge
+            bg.fillColor = new Color(255, 238, 214, 140);
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.36, Math.max(10, r - 8));
+            bg.fill();
+
+            if (isHighlighted) {
+                bg.lineWidth = 12;
+                bg.strokeColor = opts.selected ? this.colorSelected : this.colorHint;
+                bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+                bg.stroke();
+            }
         }
 
         if (isCategory) {
+            if (opts.wasteSidePeek) {
+                // Show category title vertically centered inside the slim right strip of the waste fan
+                this.mainLabel!.node.setPosition(w * 0.375, 0, 0);
+                this.mainLabel!.node.angle = -90;
+                this.mainLabel!.string = data.categoryName;
+                this.mainLabel!.color = new Color(104, 72, 48, 255);
+                this.mainLabel!.fontSize = data.categoryName.length > 9 ? 28 : 32;
+                this.topLabel!.string = '';
+                this.bottomLabel!.string = '';
+                return;
+            }
             if (showActiveWordHeader) {
                 // Exact match to Screenshot 2: floating gold pill cleanly ABOVE the white card top edge
                 const tabW = w * 0.94;
@@ -304,8 +331,21 @@ export class CardRenderer extends Component {
                 this.bottomLabel!.fontSize = 36;
             }
         } else {
+            if (opts.wasteSidePeek) {
+                // Vertical rotated text neatly centered inside the slim exposed right strip of the waste fan
+                const peekText = isCategory ? data.categoryName : data.word;
+                this.mainLabel!.node.setPosition(w * 0.375, 0, 0);
+                this.mainLabel!.node.angle = -90;
+                this.mainLabel!.string = peekText;
+                this.mainLabel!.color = new Color(104, 72, 48, 255);
+                this.mainLabel!.fontSize = peekText.length > 9 ? 28 : 32;
+                this.topLabel!.string = '';
+                this.bottomLabel!.string = '';
+                return;
+            }
             // Ordinary word card
             this.mainLabel!.node.setPosition(0, 0, 0);
+            this.mainLabel!.node.angle = 0;
             this.mainLabel!.string = data.word;
             this.mainLabel!.color = this.colorTextDark;
             this.mainLabel!.fontSize = data.word.length > 9 ? 36 : 44;

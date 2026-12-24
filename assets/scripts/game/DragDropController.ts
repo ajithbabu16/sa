@@ -6,6 +6,7 @@ import { SoundManager } from './SoundManager';
 export interface DragCallbacks {
     canDragCard: (card: Card) => string[] | null;
     onCardTapped: (card: Card, stackIds: string[]) => void;
+    onStackDragging?: (card: Card, stackIds: string[], worldPos: Vec3) => void;
     onStackDropped: (card: Card, stackIds: string[], worldPos: Vec3) => boolean;
     onDrawCardTapped?: () => void;
 }
@@ -39,6 +40,7 @@ export class DragDropController {
 
     private onStart(e: EventTouch, card: Card): void {
         if (card.zone === 'draw') {
+            e.propagationStopped = true;
             this.callbacks.onDrawCardTapped?.();
             return;
         }
@@ -47,6 +49,7 @@ export class DragDropController {
             return;
         }
 
+        e.propagationStopped = true;
         const uiLoc = e.getUILocation();
         this.startWorldPos.set(uiLoc.x, uiLoc.y, 0);
         this.dragCard = card;
@@ -59,8 +62,10 @@ export class DragDropController {
         for (const id of stackIds) {
             const n = this.getCardNode(id);
             if (!n) continue;
+            const c = n.getComponent(Card);
+            const anchorPos = c ? c.homePos.clone() : n.position.clone();
             this.dragStack.push(n);
-            this.originalPositions.push(n.position.clone());
+            this.originalPositions.push(anchorPos);
             this.originalSiblingIndices.push(n.getSiblingIndex());
             if (this.animator) {
                 this.animator.lift(n);
@@ -96,6 +101,10 @@ export class DragDropController {
                 n.setPosition(orig.x + localDx, orig.y + localDy, 5);
             }
         });
+
+        if (this.hasMovedSignificantly && this.callbacks.onStackDragging) {
+            this.callbacks.onStackDragging(this.dragCard, this.dragIds, new Vec3(uiLoc.x, uiLoc.y, 0));
+        }
     }
 
     private onEnd(e: EventTouch): void {
@@ -113,6 +122,7 @@ export class DragDropController {
         this.dragStack = [];
 
         if (!this.hasMovedSignificantly) {
+            // Stop any active shake tween and snap strictly back to canonical homePos
             nodes.forEach((n, i) => {
                 n.setScale(1, 1, 1);
                 n.setPosition(origPos[i]);
@@ -124,6 +134,10 @@ export class DragDropController {
 
         const uiLoc = e.getUILocation();
         const dropAccepted = this.callbacks.onStackDropped(card, stackIds, new Vec3(uiLoc.x, uiLoc.y, 0));
+        // Always clear cyan hover border on drop release
+        for (const id of stackIds) {
+            this.getCardNode(id)?.getComponent(Card)?.setSelected(false);
+        }
         if (!dropAccepted) {
             SoundManager.playInvalid();
             nodes.forEach((n, i) => {

@@ -1,4 +1,4 @@
-import { _decorator, Component } from 'cc';
+import { _decorator, Component, Vec3 } from 'cc';
 import { CardData, CardZone } from './GameTypes';
 import { CardRenderer } from './CardRenderer';
 
@@ -14,6 +14,8 @@ export class Card extends Component {
     public zoneIndex: number = 0;
     public isSelected: boolean = false;
     public isHinted: boolean = false;
+    /** Canonical resting board position so repeated shake/invalid animations can NEVER drift the card. */
+    public homePos: Vec3 = new Vec3();
 
     private renderer: CardRenderer | null = null;
 
@@ -42,7 +44,7 @@ export class Card extends Component {
         this.refreshVisual();
     }
 
-    public refreshVisual(categoryProgressText?: string, categoryTitleText?: string): void {
+    public refreshVisual(categoryProgressText?: string, categoryTitleText?: string, wasteSidePeek = false): void {
         if (!this.renderer || !this.data) {
             return;
         }
@@ -51,6 +53,7 @@ export class Card extends Component {
             hinted: this.isHinted,
             categoryProgressText,
             categoryTitleText,
+            wasteSidePeek,
         });
     }
 }
