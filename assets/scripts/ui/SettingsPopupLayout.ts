@@ -35,22 +35,26 @@ export function settingsButtonPress(button: Node, onComplete?: () => void): void
         return;
     }
     Tween.stopAllByTarget(button);
-    let op = button.getComponent(UIOpacity);
-    if (!op) {
-        op = button.addComponent(UIOpacity);
-    }
-    Tween.stopAllByTarget(op);
-    op.opacity = 230;
-    tween(op)
-        .to(0.14, { opacity: 255 }, { easing: 'quadOut' })
-        .start();
-
     tween(button)
-        .to(0.07, { scale: new Vec3(0.94, 0.94, 1) }, { easing: 'quadOut' })
-        .to(0.12, { scale: new Vec3(1.04, 1.04, 1) }, { easing: 'backOut' })
+        .to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' })
+        .to(0.11, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
         .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
         .call(() => onComplete?.())
         .start();
+}
+
+function attachButtonTapFeedback(button: Node, onTap: () => void): void {
+    button.on(Node.EventType.TOUCH_START, () => {
+        Tween.stopAllByTarget(button);
+        tween(button).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
+    });
+    button.on(Node.EventType.TOUCH_CANCEL, () => {
+        Tween.stopAllByTarget(button);
+        tween(button).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+    });
+    button.on(Node.EventType.TOUCH_END, () => {
+        onTap();
+    });
 }
 
 /**
@@ -100,6 +104,9 @@ export class SettingsPopupLayout extends Component {
     public onMusicToggled: ((enabled: boolean) => void) | null = null;
     public onSoundToggled: ((enabled: boolean) => void) | null = null;
     public onHapticsToggled: ((enabled: boolean) => void) | null = null;
+    public onHomeClicked: (() => void) | null = null;
+
+    private isHomeMode = false;
 
     private layoutScale = 1;
     private built = false;
@@ -222,14 +229,10 @@ export class SettingsPopupLayout extends Component {
         // 5. CloseButton (Sprite-only: close_red.png)
         if (!this.closeButton) {
             const closeBtn = this.createSpriteNode('CloseButton', 178, 178);
-            closeBtn.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(closeBtn, () => {
                 if (this.isAnimating) return;
                 SoundManager.playCardLift();
-                Tween.stopAllByTarget(closeBtn);
-                tween(closeBtn)
-                    .to(0.06, { scale: new Vec3(0.9, 0.9, 1) }, { easing: 'quadOut' })
-                    .to(0.06, { scale: new Vec3(1, 1, 1) }, { easing: 'quadOut' })
-                    .start();
+                settingsButtonPress(closeBtn);
                 this.closePopup();
             });
             this.blueHeader.addChild(closeBtn);
@@ -248,7 +251,7 @@ export class SettingsPopupLayout extends Component {
         // 7. Three circular green toggle buttons + labels (Sprite-only)
         if (!this.musicButton) {
             const btn = this.createSpriteNode('MusicButton', 264, 264);
-            btn.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(btn, () => {
                 this.musicEnabled = !this.musicEnabled;
                 SaveManager.setMusicEnabled(this.musicEnabled);
                 this.refreshToggleVisuals();
@@ -262,7 +265,7 @@ export class SettingsPopupLayout extends Component {
 
         if (!this.soundButton) {
             const btn = this.createSpriteNode('SoundButton', 264, 264);
-            btn.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(btn, () => {
                 this.soundEnabled = !this.soundEnabled;
                 SaveManager.setSoundEnabled(this.soundEnabled);
                 SoundManager.enabled = this.soundEnabled;
@@ -279,7 +282,7 @@ export class SettingsPopupLayout extends Component {
 
         if (!this.hapticsButton) {
             const btn = this.createSpriteNode('HapticsButton', 264, 264);
-            btn.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(btn, () => {
                 this.hapticsEnabled = !this.hapticsEnabled;
                 SaveManager.setHapticsEnabled(this.hapticsEnabled);
                 this.refreshToggleVisuals();
@@ -304,12 +307,17 @@ export class SettingsPopupLayout extends Component {
             this.creamPanel.addChild(this.hapticsLabel);
         }
 
-        // 8. Home button (Sprite-only: home_blue.png) — no navigation per spec
+        // 8. Home button (Sprite-only: home_blue.png) — redirects to Home screen
         if (!this.homeButton) {
             const home = this.createSpriteNode('HomeButton', 288, 242);
-            home.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(home, () => {
+                if (this.isAnimating) return;
                 SoundManager.playCardLift();
-                settingsButtonPress(home);
+                settingsButtonPress(home, () => {
+                    this.closePopup(() => {
+                        this.onHomeClicked?.();
+                    });
+                });
             });
             this.creamPanel.addChild(home);
             this.homeButton = home;
@@ -339,7 +347,7 @@ export class SettingsPopupLayout extends Component {
             rLbl.shadowBlur = 2;
             restart.addChild(rLabelNode);
 
-            restart.on(Node.EventType.TOUCH_END, () => {
+            attachButtonTapFeedback(restart, () => {
                 SoundManager.playCardLift();
                 settingsButtonPress(restart);
             });
@@ -487,6 +495,16 @@ export class SettingsPopupLayout extends Component {
         }
     }
 
+    public setHomeMode(isHome: boolean): void {
+        this.isHomeMode = isHome;
+        if (this.homeButton && this.homeButton.isValid) {
+            this.homeButton.active = !isHome;
+        }
+        if (this.restartButton && this.restartButton.isValid) {
+            this.restartButton.active = !isHome;
+        }
+    }
+
     public openPopup() {
         if (this.isAnimating || this.node.active) return;
 
@@ -494,6 +512,7 @@ export class SettingsPopupLayout extends Component {
         this.loadSettingsSprites();
         this.layoutPopup();
         this.applyLoadedSprites();
+        this.setHomeMode(this.isHomeMode);
 
         if (this.node.parent) {
             this.node.setSiblingIndex(this.node.parent.children.length - 1);
@@ -556,7 +575,7 @@ export class SettingsPopupLayout extends Component {
             .start();
     }
 
-    public closePopup() {
+    public closePopup(onClosed?: () => void) {
         if (!this.node.active || this.isAnimating) return;
         this.isAnimating = true;
 
@@ -579,6 +598,7 @@ export class SettingsPopupLayout extends Component {
         if (!this.settingsPanel || !this.settingsPanel.isValid) {
             this.isAnimating = false;
             this.node.active = false;
+            onClosed?.();
             return;
         }
 
@@ -600,6 +620,7 @@ export class SettingsPopupLayout extends Component {
                 }
                 this.isAnimating = false;
                 this.node.active = false;
+                onClosed?.();
             })
             .start();
     }

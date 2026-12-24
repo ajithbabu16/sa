@@ -71,8 +71,8 @@ export class GameUIManager extends Component {
 
         const topY = 1320;
 
-        // 1. Top-Left Circular Glossy Orange Settings Button
-        this.makeSettingsButton(parent, 'SettingsButton', -560, topY, 148, () => {
+        // 1. Top-Left Circular Glossy Orange Settings Button (left edge aligned flush with column 0 card edge at x=-669)
+        this.makeSettingsButton(parent, 'SettingsButton', -595, topY, 148, () => {
             SoundManager.playCardLift();
             if (this.onSettingsClicked) {
                 this.onSettingsClicked();
@@ -372,15 +372,15 @@ export class GameUIManager extends Component {
         root.addChild(face);
 
         root.on(Node.EventType.TOUCH_START, () => {
-            Tween.stopAllByTarget(face);
-            tween(face).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
         });
         root.on(Node.EventType.TOUCH_CANCEL, () => {
-            Tween.stopAllByTarget(face);
-            tween(face).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
         });
         root.on(Node.EventType.TOUCH_END, () => {
-            this.playButtonTapFeedback(face, rippleNode);
+            this.playButtonTapFeedback(root, rippleNode);
             onClick();
         });
         return root;
@@ -575,33 +575,24 @@ export class GameUIManager extends Component {
         return { root, faceNode, rippleNode };
     }
 
-    private playButtonTapFeedback(faceNode: Node, rippleNode: Node, iconNode?: Node): void {
-        Tween.stopAllByTarget(faceNode);
-        tween(faceNode)
-            .to(0.07, { scale: new Vec3(0.86, 0.86, 1) }, { easing: 'quadOut' })
-            .to(0.11, { scale: new Vec3(1.07, 1.07, 1) }, { easing: 'backOut' })
+    private playButtonTapFeedback(targetNode: Node, rippleNode: Node): void {
+        Tween.stopAllByTarget(targetNode);
+        tween(targetNode)
+            .to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' })
+            .to(0.11, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
             .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
             .start();
-
-        if (iconNode) {
-            Tween.stopAllByTarget(iconNode);
-            tween(iconNode)
-                .to(0.07, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' })
-                .to(0.12, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'backOut' })
-                .to(0.09, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
-                .start();
-        }
 
         const rOp = rippleNode.getComponent(UIOpacity)!;
         Tween.stopAllByTarget(rippleNode);
         Tween.stopAllByTarget(rOp);
         rippleNode.setScale(0.95, 0.95, 1);
-        rOp.opacity = 230;
+        rOp.opacity = 220;
         tween(rippleNode)
-            .to(0.32, { scale: new Vec3(1.28, 1.28, 1) }, { easing: 'quadOut' })
+            .to(0.30, { scale: new Vec3(1.24, 1.24, 1) }, { easing: 'quadOut' })
             .start();
         tween(rOp)
-            .to(0.32, { opacity: 0 }, { easing: 'quadOut' })
+            .to(0.30, { opacity: 0 }, { easing: 'quadOut' })
             .start();
     }
 
@@ -698,19 +689,15 @@ export class GameUIManager extends Component {
         root.addChild(badge);
 
         root.on(Node.EventType.TOUCH_START, () => {
-            Tween.stopAllByTarget(faceNode);
-            Tween.stopAllByTarget(iconNode);
-            tween(faceNode).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
-            tween(iconNode).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
         });
         root.on(Node.EventType.TOUCH_CANCEL, () => {
-            Tween.stopAllByTarget(faceNode);
-            Tween.stopAllByTarget(iconNode);
-            tween(faceNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
-            tween(iconNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
         });
         root.on(Node.EventType.TOUCH_END, () => {
-            this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
+            this.playButtonTapFeedback(root, rippleNode);
             onClick();
         });
 
@@ -777,19 +764,15 @@ export class GameUIManager extends Component {
         this.undoBadgeNode = badge;
 
         root.on(Node.EventType.TOUCH_START, () => {
-            Tween.stopAllByTarget(faceNode);
-            Tween.stopAllByTarget(iconNode);
-            tween(faceNode).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
-            tween(iconNode).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
         });
         root.on(Node.EventType.TOUCH_CANCEL, () => {
-            Tween.stopAllByTarget(faceNode);
-            Tween.stopAllByTarget(iconNode);
-            tween(faceNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
-            tween(iconNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
         });
         root.on(Node.EventType.TOUCH_END, () => {
-            this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
+            this.playButtonTapFeedback(root, rippleNode);
             onClick();
         });
 

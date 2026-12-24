@@ -6,6 +6,7 @@ import { LevelCompleteUI } from './LevelCompleteUI';
 import { SaveManager } from './SaveManager';
 import { TutorialManager } from './TutorialManager';
 import { SettingsPopupLayout } from '../ui/SettingsPopupLayout';
+import { HomeScreenOverlay } from '../ui/HomeScreenOverlay';
 
 const { ccclass, property } = _decorator;
 
@@ -25,6 +26,7 @@ export class GameController extends Component {
     private tutorial!: TutorialManager;
     private victoryUI!: LevelCompleteUI;
     private settingsPopup!: SettingsPopupLayout;
+    private homeOverlay!: HomeScreenOverlay;
     private builder = new Level1Builder();
     private currentLevel = 1;
     private totalLevels = 30;
@@ -59,6 +61,14 @@ export class GameController extends Component {
             this.victoryUI.autoBuildOnStart = false;
             this.victoryUI.hide();
 
+            // Dedicated HomeScreen overlay (hidden while playing; shown when Home button in Settings is tapped)
+            const homeNode = new Node('HomeScreen');
+            homeNode.layer = Layers.Enum.UI_2D;
+            homeNode.active = false;
+            this.node.addChild(homeNode);
+            this.homeOverlay = homeNode.addComponent(HomeScreenOverlay);
+            this.homeOverlay.build();
+
             // Dedicated SettingsPopup node on Canvas (preloaded hidden until gear icon is tapped)
             const settingsNode = new Node('SettingsPopup');
             settingsNode.layer = Layers.Enum.UI_2D;
@@ -72,11 +82,31 @@ export class GameController extends Component {
             this.victoryUI.totalLevels = this.totalLevels;
 
             victoryNode.setSiblingIndex(this.node.children.length - 1);
+            homeNode.setSiblingIndex(this.node.children.length - 1);
             settingsNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
             this.uiManager.onDebugFinishClicked = () => this.boardManager.debugFinishLevel();
-            this.uiManager.onSettingsClicked = () => this.settingsPopup.openPopup();
+            this.uiManager.onSettingsClicked = () => {
+                this.settingsPopup.setHomeMode(false);
+                this.settingsPopup.openPopup();
+            };
+
+            this.settingsPopup.onHomeClicked = () => {
+                this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
+                this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.homeOverlay.show(this.currentLevel, true);
+            };
+
+            this.homeOverlay.onSettingsClicked = () => {
+                this.settingsPopup.setHomeMode(true);
+                this.settingsPopup.openPopup();
+            };
+
+            this.homeOverlay.onPlayClicked = () => {
+                this.homeOverlay.hide(true);
+            };
+
             this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
 
             this.victoryUI.onContinueCallback = (nextLvl) => {
