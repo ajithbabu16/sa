@@ -359,12 +359,15 @@ export class BoardManager extends Component {
         g.stroke();
 
         if (withDiamond) {
-            const ds = 68;
-            g.fillColor = new Color(101, 184, 244, 255);
+            // Exact concave 4-point sky-blue sparkle diamond matching reference screenshots
+            const ds = 74;
+            const ctrl = 22;
+            g.fillColor = new Color(86, 190, 247, 255); // #56BEF7
             g.moveTo(0, ds);
-            g.lineTo(ds * 0.85, 0);
-            g.lineTo(0, -ds);
-            g.lineTo(-ds * 0.85, 0);
+            g.quadraticCurveTo(ctrl, ctrl, ds * 0.88, 0);
+            g.quadraticCurveTo(ctrl, -ctrl, 0, -ds);
+            g.quadraticCurveTo(-ctrl, -ctrl, -ds * 0.88, 0);
+            g.quadraticCurveTo(-ctrl, ctrl, 0, ds);
             g.close();
             g.fill();
         }
@@ -567,6 +570,14 @@ export class BoardManager extends Component {
             this.updateHUD();
             if (slotNode) {
                 this.animator.categoryPulse(slotNode);
+                // Shimmering gold sparkle burst around left & right edges (matches cardgoldanimation.mp4!)
+                this.animator.sparkleBurst(
+                    this.overlayLayer,
+                    slotNode.position.x,
+                    slotNode.position.y,
+                    this.layout.cardWidth,
+                    this.layout.cardHeight
+                );
             }
             const activeCatId = this.categories.getSlot(slotIndex)?.categoryId;
             if (activeCatId) {

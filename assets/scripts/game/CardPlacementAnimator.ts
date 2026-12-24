@@ -101,6 +101,87 @@ export class CardPlacementAnimator extends Component {
     }
 
     /**
+     * Golden sparkle burst around a placed category card or matched child word
+     * (exact visual feel of Screenshot 1: Kitchen 0/4 with shimmering stars around left & right edges).
+     */
+    public sparkleBurst(parent: Node, cx: number, cy: number, width: number, height: number): void {
+        const starPositions = [
+            // Left side sparkles
+            { x: -width * 0.56, y: height * 0.24, r: 16, dx: -26, dy: 14, delay: 0.0 },
+            { x: -width * 0.62, y: -height * 0.02, r: 22, dx: -36, dy: 0, delay: 0.05 },
+            { x: -width * 0.55, y: -height * 0.26, r: 14, dx: -24, dy: -16, delay: 0.09 },
+            { x: -width * 0.48, y: height * 0.40, r: 13, dx: -18, dy: 24, delay: 0.12 },
+            { x: -width * 0.58, y: -height * 0.14, r: 12, dx: -30, dy: -8, delay: 0.14 },
+            // Right side sparkles
+            { x: width * 0.56, y: height * 0.26, r: 16, dx: 26, dy: 14, delay: 0.02 },
+            { x: width * 0.63, y: height * 0.02, r: 24, dx: 38, dy: 2, delay: 0.04 },
+            { x: width * 0.56, y: -height * 0.22, r: 15, dx: 24, dy: -12, delay: 0.08 },
+            { x: width * 0.50, y: height * 0.42, r: 12, dx: 18, dy: 22, delay: 0.11 },
+            { x: width * 0.60, y: -height * 0.34, r: 13, dx: 28, dy: -20, delay: 0.13 },
+        ];
+
+        for (const s of starPositions) {
+            const n = new Node('GoldSparkle');
+            n.layer = Layers.Enum.UI_2D;
+            n.setPosition(cx + s.x, cy + s.y, 18);
+            n.addComponent(UITransform).setContentSize(s.r * 3, s.r * 3);
+            const op = n.addComponent(UIOpacity);
+            op.opacity = 0;
+
+            const g = n.addComponent(Graphics);
+            // Soft outer warm gold glow halo
+            g.fillColor = new Color(255, 224, 96, 120);
+            g.circle(0, 0, s.r * 1.1);
+            g.fill();
+
+            // Crisp bright 4-point sparkle star
+            const sr = s.r;
+            const ctrl = sr * 0.24;
+            g.fillColor = new Color(255, 248, 178, 255);
+            g.moveTo(0, sr);
+            g.quadraticCurveTo(ctrl, ctrl, sr, 0);
+            g.quadraticCurveTo(ctrl, -ctrl, 0, -sr);
+            g.quadraticCurveTo(-ctrl, -ctrl, -sr, 0);
+            g.quadraticCurveTo(-ctrl, ctrl, 0, sr);
+            g.close();
+            g.fill();
+
+            parent.addChild(n);
+            n.setScale(0.15, 0.15, 1);
+
+            tween(op)
+                .delay(s.delay)
+                .to(0.14, { opacity: 255 }, { easing: 'quadOut' })
+                .delay(0.22)
+                .to(0.28, { opacity: 0 }, { easing: 'quadIn' })
+                .start();
+
+            tween(n)
+                .delay(s.delay)
+                .to(
+                    0.22,
+                    {
+                        scale: new Vec3(1.15, 1.15, 1),
+                        position: new Vec3(cx + s.x + s.dx * 0.6, cy + s.y + s.dy * 0.6, 18),
+                    },
+                    { easing: 'backOut' }
+                )
+                .to(
+                    0.38,
+                    {
+                        scale: new Vec3(0.2, 0.2, 1),
+                        position: new Vec3(cx + s.x + s.dx, cy + s.y + s.dy, 18),
+                    },
+                    { easing: 'sineIn' }
+                )
+                .call(() => {
+                    if (n.isValid) n.destroy();
+                })
+                .start();
+        }
+    }
+
+    /**
      * Plays a glowing gold border celebration pulse around a completed 4/4 category card,
      * then scales & fades it cleanly away before firing done().
      */

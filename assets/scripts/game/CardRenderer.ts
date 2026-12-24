@@ -161,69 +161,148 @@ export class CardRenderer extends Component {
         }
 
         // Face-up cream card body
-        bg.fillColor = this.colorFaceBg;
-        bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
-        bg.fill();
-
         const isCategory = data.type === 'category';
         const isHighlighted = !!(opts.selected || opts.hinted);
+        const showActiveWordHeader = isCategory && !!opts.categoryProgressText && opts.categoryProgressText.indexOf('0/') !== 0;
 
-        bg.lineWidth = isHighlighted ? 12 : isCategory ? 10 : 6;
-        bg.strokeColor = opts.selected
-            ? this.colorSelected
-            : opts.hinted
-                ? this.colorHint
-                : isCategory
-                    ? this.colorGoldTab
+        if (isCategory && showActiveWordHeader && !opts.selected && !opts.hinted) {
+            // Exact match to Screenshot 2 ("Tree" floating tab + white-bordered "Branch" 2/4 card)
+            bg.fillColor = new Color(214, 204, 190, 255); // Subtle lower edge bevel
+            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
+            bg.fill();
+
+            bg.fillColor = Color.WHITE; // Crisp pure white outer frame
+            bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
+            bg.fill();
+
+            const frame = 11;
+            bg.fillColor = new Color(255, 250, 240, 255); // Smooth warm ivory body
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
+            bg.fill();
+
+            bg.fillColor = new Color(255, 238, 214, 145); // Soft warm peach-cream lower tint
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.38, Math.max(10, r - 8));
+            bg.fill();
+        } else if (isCategory && !opts.selected && !opts.hinted) {
+            // Exact match to Screenshot 2: thick 3D sunlit gold rounded frame
+            // (deep amber bottom lip #F0A314 + bright yellow-gold main rim #FFD82B + warm cream face #FFF9EC)
+            bg.fillColor = new Color(238, 160, 18, 255); // #EEA012 bottom amber depth
+            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
+            bg.fill();
+
+            bg.fillColor = new Color(255, 214, 42, 255); // #FFD62A bright sunlit gold frame
+            bg.roundRect(-w * 0.5, -h * 0.5 + 3, w, h - 3, r);
+            bg.fill();
+
+            // Subtle warm cream inner face inset (14px thick gold border!)
+            const frame = 14;
+            bg.fillColor = new Color(255, 249, 236, 255); // #FFF9EC
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 10));
+            bg.fill();
+
+            // Very soft warm cream-apricot tint near bottom edge (matches Screenshot 2!)
+            bg.fillColor = new Color(255, 241, 214, 150);
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.34, Math.max(10, r - 10));
+            bg.fill();
+        } else {
+            bg.fillColor = this.colorFaceBg;
+            bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+            bg.fill();
+
+            bg.lineWidth = isHighlighted ? 14 : 6;
+            bg.strokeColor = opts.selected
+                ? this.colorSelected
+                : opts.hinted
+                    ? this.colorHint
                     : this.colorFaceBorder;
-        bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
-        bg.stroke();
+            bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+            bg.stroke();
+        }
 
         if (isCategory) {
-            // Raised gold header pill matching the reference screenshot
-            const tabW = w * 0.9;
-            const tabH = 58;
-            const tabY = h * 0.5 + 14;
-            badge.fillColor = this.colorGoldTab;
-            badge.strokeColor = this.colorGoldBorder;
-            badge.lineWidth = 3;
-            badge.roundRect(-tabW * 0.5, tabY - tabH * 0.5, tabW, tabH, 24);
-            badge.fill();
-            badge.stroke();
+            if (showActiveWordHeader) {
+                // Exact match to Screenshot 2: floating gold pill cleanly ABOVE the white card top edge
+                const tabW = w * 0.94;
+                const tabH = 60;
+                const tabY = h * 0.5 + 34;
 
-            this.topLabel!.node.setPosition(0, tabY, 0);
-            this.topLabel!.string = opts.categoryTitleText ?? data.categoryName;
-            this.topLabel!.color = this.colorTextDark;
-            this.topLabel!.fontSize = 33;
+                // Subtle drop shadow + amber lower bevel + sunlit gold pill
+                badge.fillColor = new Color(18, 62, 118, 65);
+                badge.roundRect(-tabW * 0.5, tabY - tabH * 0.5 - 5, tabW, tabH, tabH * 0.45);
+                badge.fill();
 
-            // Gold diamond emblem inside category card
-            const dSize = 34;
-            const dY = opts.categoryProgressText ? -10 : 48;
-            if (!opts.categoryProgressText) {
-                dg.fillColor = this.colorGoldTab;
-                dg.strokeColor = this.colorGoldBorder;
-                dg.lineWidth = 3;
-                dg.moveTo(0, dY + dSize);
-                dg.lineTo(dSize * 0.85, dY);
-                dg.lineTo(0, dY - dSize);
-                dg.lineTo(-dSize * 0.85, dY);
+                badge.fillColor = new Color(216, 152, 8, 255);
+                badge.roundRect(-tabW * 0.5, tabY - tabH * 0.5 - 2, tabW, tabH, tabH * 0.45);
+                badge.fill();
+
+                badge.fillColor = new Color(255, 216, 38, 255);
+                badge.roundRect(-tabW * 0.5, tabY - tabH * 0.5 + 2, tabW, tabH - 4, tabH * 0.45);
+                badge.fill();
+
+                this.topLabel!.node.setPosition(0, tabY + 2, 0);
+                this.topLabel!.string = opts.categoryTitleText ?? data.categoryName;
+                this.topLabel!.color = new Color(86, 56, 34, 255);
+                this.topLabel!.fontSize = 34;
+
+                this.mainLabel!.node.setPosition(0, 6, 0);
+                this.mainLabel!.string = data.word;
+                this.mainLabel!.color = new Color(90, 60, 40, 255);
+                this.mainLabel!.fontSize = data.word.length > 9 ? 40 : 50;
+
+                this.bottomLabel!.node.setPosition(0, -h * 0.5 + 52, 0);
+                this.bottomLabel!.string = opts.categoryProgressText ?? `0/${data.totalInCategory}`;
+                this.bottomLabel!.color = new Color(157, 97, 41, 255);
+                this.bottomLabel!.fontSize = 36;
+            } else {
+                // Exact match to Screenshot 2 ("Birds" 0/5):
+                // - Clean rounded card with NO protruding yellow tab
+                // - Concave 4-point shaded gold diamond emblem above title
+                // - Bold espresso category name
+                // - Warm golden-brown "0/N" counter at bottom (NO "CATEGORY" text!)
+                const dY = 82;
+                const dOuter = 44;
+                const dCtrl = 14;
+
+                const drawConcaveDiamond = (oy: number, size: number, ctrl: number) => {
+                    dg.moveTo(0, oy + size);
+                    dg.quadraticCurveTo(ctrl, oy + ctrl, size * 0.88, oy);
+                    dg.quadraticCurveTo(ctrl, oy - ctrl, 0, oy - size);
+                    dg.quadraticCurveTo(-ctrl, oy - ctrl, -size * 0.88, oy);
+                    dg.quadraticCurveTo(-ctrl, oy + ctrl, 0, oy + size);
+                    dg.close();
+                };
+
+                // Warm amber-brown outer rim / lower bevel
+                dg.fillColor = new Color(216, 134, 8, 255);
+                drawConcaveDiamond(dY - 3, dOuter, dCtrl);
+                dg.fill();
+
+                // Bright sunlit gold body
+                dg.fillColor = new Color(255, 204, 24, 255);
+                drawConcaveDiamond(dY + 1, dOuter - 4, dCtrl - 2);
+                dg.fill();
+
+                // Soft lemon top highlight facet
+                dg.fillColor = new Color(255, 236, 118, 200);
+                dg.moveTo(0, dY + dOuter - 6);
+                dg.quadraticCurveTo(dCtrl - 3, dY + dCtrl - 2, (dOuter - 6) * 0.72, dY + 2);
+                dg.quadraticCurveTo(0, dY + 8, -(dOuter - 6) * 0.72, dY + 2);
+                dg.quadraticCurveTo(-(dCtrl - 3), dY + dCtrl - 2, 0, dY + dOuter - 6);
                 dg.close();
                 dg.fill();
-                dg.stroke();
+
+                this.topLabel!.string = '';
+
+                this.mainLabel!.node.setPosition(0, -10, 0);
+                this.mainLabel!.string = opts.categoryTitleText ?? data.categoryName;
+                this.mainLabel!.color = new Color(85, 54, 36, 255); // #553624
+                this.mainLabel!.fontSize = (opts.categoryTitleText ?? data.categoryName).length > 9 ? 40 : 48;
+
+                this.bottomLabel!.node.setPosition(0, -h * 0.5 + 52, 0);
+                this.bottomLabel!.string = opts.categoryProgressText ?? `0/${data.totalInCategory}`;
+                this.bottomLabel!.color = new Color(157, 94, 35, 255); // #9D5E23
+                this.bottomLabel!.fontSize = 36;
             }
-
-            this.mainLabel!.node.setPosition(0, opts.categoryProgressText ? 6 : -36, 0);
-            this.mainLabel!.string = opts.categoryProgressText ? data.word : data.categoryName;
-            this.mainLabel!.color = this.colorTextDark;
-            this.mainLabel!.fontSize = 44;
-            this.mainLabel!.enableShadow = true;
-            this.mainLabel!.shadowColor = new Color(255, 255, 255, 160);
-            this.mainLabel!.shadowOffset = new Vec2(0, -1);
-            this.mainLabel!.shadowBlur = 1;
-
-            this.bottomLabel!.string = opts.categoryProgressText ?? 'CATEGORY';
-            this.bottomLabel!.color = opts.categoryProgressText ? this.colorTextDark : this.colorTextMuted;
-            this.bottomLabel!.fontSize = opts.categoryProgressText ? 34 : 22;
         } else {
             // Ordinary word card
             this.mainLabel!.node.setPosition(0, 0, 0);
