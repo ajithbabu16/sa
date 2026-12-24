@@ -1,4 +1,4 @@
-import { _decorator, Component, error, Layers, Node, UITransform } from 'cc';
+import { _decorator, Component, error, Layers, Node, tween, UIOpacity, UITransform } from 'cc';
 import { BoardManager } from './BoardManager';
 import { GameUIManager } from './GameUIManager';
 import { Level1Builder } from './Level1Builder';
@@ -34,10 +34,13 @@ export class GameController extends Component {
 
     private async bootstrap(): Promise<void> {
         try {
-            // Wrap gameplay UI & board inside puzzleRoot so the entire puzzle smoothly fades into Outro
+            // Wrap gameplay UI & board inside puzzleRoot starting invisible (0) so there is
+            // ZERO empty blue-screen flash while levels/UI assemble, then fade smoothly in!
             const puzzleRoot = new Node('PuzzleRoot');
             puzzleRoot.layer = Layers.Enum.UI_2D;
             puzzleRoot.addComponent(UITransform).setContentSize(1440, 3200);
+            const puzzleOpacity = puzzleRoot.addComponent(UIOpacity);
+            puzzleOpacity.opacity = 0;
             this.node.addChild(puzzleRoot);
             this.puzzleRoot = puzzleRoot;
 
@@ -78,6 +81,13 @@ export class GameController extends Component {
                 : SaveManager.getCurrentLevel();
             const safeStart = Math.min(Math.max(1, savedLevel), this.totalLevels);
             this.loadLevel(safeStart);
+
+            // Fade smoothly in on next frame once background, HUD, and cards are all in place
+            this.scheduleOnce(() => {
+                tween(puzzleOpacity)
+                    .to(0.28, { opacity: 255 }, { easing: 'quadOut' })
+                    .start();
+            }, 0.04);
         } catch (err) {
             error('[GameController] Failed to initialize game:', err);
         }

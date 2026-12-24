@@ -223,31 +223,51 @@ export class BoardManager extends Component {
         }
         this.clearHints();
 
-        // 1. Capture current visible positions & face states BEFORE restoring snapshot
+        // 1. Capture current visible positions, face states, and stock count BEFORE restoring snapshot
+        const prevDrawCount = this.drawPile.getDrawCount();
         const oldPositions = new Map<string, Vec3>();
         const oldFaceUp = new Map<string, boolean>();
-        const oldZone = new Map<string, string>();
         this.cardNodes.forEach((n, id) => {
             const c = this.cardComps.get(id);
             if (n.active && c) {
                 oldPositions.set(id, n.position.clone());
                 oldFaceUp.set(id, c.data.faceUp);
-                oldZone.set(id, c.zone);
             }
         });
 
         // 2. Restore logical snapshot & lay out final resting positions (homePos)
         this.restoreSnapshot(snap);
         this.refreshAllVisuals();
-        this.updateHUD();
         SoundManager.playUndo();
 
-        // 3. Play exact smooth reverse animations for every card that moved or flipped!
-        let animatedCount = 0;
-        const finishCheck = () => {
-            animatedCount--;
-            if (animatedCount <= 0) {
-                this.isBusy = false;
+        // Update HUD immediately EXCEPT hold draw count until reverse flip finishes landing on deck
+        const newDrawCount = this.drawPile.getDrawCount();
+        const isDrawUndo = newDrawCount > prevDrawCount;
+        this.uiManager.setLevel(this.currentLevelNumber);
+        this.uiManager.setMoves(this.moves);
+        this.uiManager.setUndoCount(this.undoManager.getCount());
+        this.uiManager.setProgress(
+            this.categories.getCompletedCount(),
+            this.association.getTotalCategoryCount()
+        );
+        if (isDrawUndo && this.drawCountLabel) {
+            this.drawCountLabel.string = String(prevDrawCount);
+        }
+
+        // 3. Play smooth reverse animations for every card that moved or flipped
+        let pendingAnims = 0;
+        let finishedSync = false;
+        const syncWhenDone = () => {
+            if (finishedSync) return;
+            finishedSync = true;
+            this.isBusy = false;
+            this.refreshAllVisuals();
+        };
+
+        const finishOne = () => {
+            pendingAnims--;
+            if (pendingAnims <= 0) {
+                syncWhenDone();
             }
         };
 
@@ -266,13 +286,12 @@ export class BoardManager extends Component {
 
             if (dist < 4 && !faceChanged) return;
 
-            animatedCount++;
+            pendingAnims++;
             node.setPosition(prevPos);
             node.setSiblingIndex(this.cardLayer.children.length - 1);
 
             if (faceChanged && prevFace === true && comp.data.faceUp === false) {
-                // If returning back onto the Draw Pile and more cards remain underneath, keep the
-                // next card-back visible & stationary so the blue recycle (↻) icon NEVER flashes!
+                // Keep the next card-back stationary underneath so blue recycle icon NEVER flashes
                 if (comp.zone === 'draw') {
                     const drawIds = this.drawPile.getDrawPile();
                     if (drawIds.length >= 2) {
@@ -289,7 +308,7 @@ export class BoardManager extends Component {
                         }
                     }
                 }
-                // Reverse flip (face-up -> face-down back onto Draw Pile or tableau!)
+                // Reverse flip (face-up -> face-down back onto Draw Pile or tableau)
                 comp.data.faceUp = true;
                 comp.refreshVisual(undefined, undefined, false);
                 this.animator.drawFlipToWaste(
@@ -306,26 +325,25 @@ export class BoardManager extends Component {
                         node.setScale(1, 1, 1);
                         node.angle = 0;
                         node.setPosition(targetPos);
-                        finishCheck();
+                        finishOne();
                     }
                 );
             } else {
-                // Smooth reverse glide back to homePos
+                // Smooth eased reverse glide back to homePos
                 this.animator.returnTo(node, targetPos.x, targetPos.y, () => {
                     node.setScale(1, 1, 1);
                     node.setPosition(targetPos);
-                    finishCheck();
+                    finishOne();
                 });
             }
         });
 
-        if (animatedCount > 0) {
+        if (pendingAnims > 0) {
             this.isBusy = true;
-            // Safety unlock + final z-order resync after reverse animations finish
-            this.scheduleOnce(() => {
-                this.isBusy = false;
-                this.refreshAllVisuals();
-            }, 0.42);
+            // Generous safety fallback only if a tween is interrupted externally
+            this.scheduleOnce(() => syncWhenDone(), 0.75);
+        } else {
+            this.refreshAllVisuals();
         }
     }
 

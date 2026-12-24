@@ -64,7 +64,7 @@ export class LoadingManager extends Component {
         type: [String],
         tooltip: 'Optional directories inside assets/resources/ to preload alongside the scene.',
     })
-    public preloadResourceDirs: string[] = ['branding'];
+    public preloadResourceDirs: string[] = ['branding', 'levels', 'outro'];
 
     // Sleek reference-matched pill bar proportions (1440 x 3200 portrait canvas)
     @property({ tooltip: 'Progress bar total width in design pixels.' })
@@ -215,9 +215,9 @@ export class LoadingManager extends Component {
         const overlayOpacity = overlay.addComponent(UIOpacity);
         overlayOpacity.opacity = 255;
 
-        // Solid fallback color beneath background while splash_bg loads
+        // Solid neutral-warm fallback color while splash_bg loads (prevents blue flash!)
         const bgFallback = overlay.addComponent(Graphics);
-        bgFallback.fillColor = new Color(27, 30, 94, 255);
+        bgFallback.fillColor = new Color(36, 28, 56, 255);
         bgFallback.rect(-(w + 20) * 0.5, -(h + 20) * 0.5, w + 20, h + 20);
         bgFallback.fill();
 
@@ -282,21 +282,36 @@ export class LoadingManager extends Component {
             }
         });
 
-        // Hold splash screen for splashHoldSeconds (2.0s), then start loading bar & cross-fade out
+        // Hold splash screen for splashHoldSeconds (2.0s), then cross-fade smoothly out.
+        // Wait briefly if loading_screen background sprite hasn't finished decoding so there is zero blue flash!
         this.scheduleOnce(() => {
-            this.loadingBarStarted = true;
-            this.loadingElapsed = 0;
-            this.playEntranceAnimation();
-            tween(overlayOpacity)
-                .to(0.38, { opacity: 0 }, { easing: 'quadOut' })
-                .call(() => {
-                    this.splashFinished = true;
-                    if (overlay.isValid) {
-                        overlay.destroy();
+            const beginFade = () => {
+                this.loadingBarStarted = true;
+                this.loadingElapsed = 0;
+                this.playEntranceAnimation();
+                tween(overlayOpacity)
+                    .to(0.38, { opacity: 0 }, { easing: 'quadOut' })
+                    .call(() => {
+                        this.splashFinished = true;
+                        if (overlay.isValid) {
+                            overlay.destroy();
+                        }
+                        this.splashOverlayNode = null;
+                    })
+                    .start();
+            };
+
+            if (this.backgroundSprite && !this.backgroundSprite.spriteFrame) {
+                resources.load('branding/loading_screen/spriteFrame', SpriteFrame, (_e, sf) => {
+                    if (sf && this.backgroundSprite && this.backgroundSprite.isValid) {
+                        this.backgroundSprite.spriteFrame = sf;
+                        this.updateBackgroundScale();
                     }
-                    this.splashOverlayNode = null;
-                })
-                .start();
+                    beginFade();
+                });
+            } else {
+                beginFade();
+            }
         }, Math.max(0.5, this.splashHoldSeconds));
     }
 
