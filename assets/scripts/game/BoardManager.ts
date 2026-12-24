@@ -67,13 +67,13 @@ export class BoardManager extends Component {
         columnGap: 30,
         tableauOverlapDown: 56,
         tableauOverlapUp: 88,
-        categoryRowY: 260,
-        tableauTopY: -270,
+        categoryRowY: 325,
+        tableauTopY: -140,
         drawPileX: 513,
-        drawPileY: 820,
+        drawPileY: 960,
         wastePileX: 171,
-        wastePileY: 820,
-        hudY: 1280,
+        wastePileY: 960,
+        hudY: 1320,
         bottomBarY: -1210,
     };
 
@@ -320,26 +320,39 @@ export class BoardManager extends Component {
         arrowLbl.verticalAlign = Label.VerticalAlign.CENTER;
         dp.addChild(arrowNode);
 
-        // Clean white corner count badge tucked inside bottom-left of Draw Pile (matches Screenshot 2!)
+        // Exact flush white corner count tab tucked seamlessly into bottom-left border of Draw Pile (Screenshot 2!)
+        const badgeW = 86;
+        const badgeH = 78;
         const badgeNode = new Node('DrawCountBadge');
         badgeNode.layer = Layers.Enum.UI_2D;
         badgeNode.setPosition(
-            this.layout.drawPileX - this.layout.cardWidth * 0.5 + 38,
-            this.layout.drawPileY - this.layout.cardHeight * 0.5 + 38,
+            this.layout.drawPileX - this.layout.cardWidth * 0.5 + badgeW * 0.5,
+            this.layout.drawPileY - this.layout.cardHeight * 0.5 + badgeH * 0.5,
             15
         );
-        badgeNode.addComponent(UITransform).setContentSize(76, 66);
+        badgeNode.addComponent(UITransform).setContentSize(badgeW, badgeH);
         const bg = badgeNode.addComponent(Graphics);
         bg.fillColor = Color.WHITE;
-        bg.roundRect(-38, -33, 76, 66, 20);
+        const bw = badgeW * 0.5;
+        const bh = badgeH * 0.5;
+        const cr = 26; // Rounded top-right & bottom-left corners matching Screenshot 2
+        bg.moveTo(-bw, bh);
+        bg.lineTo(bw - cr, bh);
+        bg.quadraticCurveTo(bw, bh, bw, bh - cr);
+        bg.lineTo(bw, -bh);
+        bg.lineTo(-bw + cr, -bh);
+        bg.quadraticCurveTo(-bw, -bh, -bw, -bh + cr);
+        bg.close();
         bg.fill();
+
         const cntLblNode = new Node('CountLabel');
         cntLblNode.layer = Layers.Enum.UI_2D;
-        cntLblNode.addComponent(UITransform).setContentSize(72, 58);
+        cntLblNode.setPosition(2, -1, 0);
+        cntLblNode.addComponent(UITransform).setContentSize(badgeW - 8, badgeH - 8);
         this.drawCountLabel = cntLblNode.addComponent(Label);
-        this.drawCountLabel.fontSize = 40;
+        this.drawCountLabel.fontSize = 42;
         this.drawCountLabel.isBold = true;
-        this.drawCountLabel.color = new Color(118, 72, 34, 255);
+        this.drawCountLabel.color = new Color(118, 68, 30, 255);
         this.drawCountLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
         this.drawCountLabel.verticalAlign = Label.VerticalAlign.CENTER;
         badgeNode.addChild(cntLblNode);
@@ -360,18 +373,18 @@ export class BoardManager extends Component {
         const h = this.layout.cardHeight;
         n.addComponent(UITransform).setContentSize(w, h);
         const g = n.addComponent(Graphics);
-        g.fillColor = new Color(36, 105, 176, 255);
-        g.strokeColor = new Color(75, 145, 208, 255);
-        g.lineWidth = 6;
+        g.fillColor = new Color(41, 114, 187, 255); // #2972BB rich royal blue
+        g.strokeColor = new Color(106, 176, 232, 230); // #6AB0E8 soft sky rim
+        g.lineWidth = 4;
         g.roundRect(-w / 2, -h / 2, w, h, 28);
         g.fill();
         g.stroke();
 
         if (withDiamond) {
-            // Exact concave 4-point sky-blue sparkle diamond matching reference screenshots
-            const ds = 74;
-            const ctrl = 22;
-            g.fillColor = new Color(86, 190, 247, 255); // #56BEF7
+            // Exact concave 4-point sky-blue sparkle diamond matching Screenshot 2
+            const ds = 78;
+            const ctrl = 23;
+            g.fillColor = new Color(87, 191, 252, 255); // #57BFFC
             g.moveTo(0, ds);
             g.quadraticCurveTo(ctrl, ctrl, ds * 0.88, 0);
             g.quadraticCurveTo(ctrl, -ctrl, 0, -ds);
@@ -671,6 +684,7 @@ export class BoardManager extends Component {
                     this.animator.flipReveal(revNode, () => {
                         cardToFlip.faceUp = true;
                         revComp.refreshVisual();
+                        SoundManager.playCardFlip();
                     });
                 }
             }
@@ -736,6 +750,7 @@ export class BoardManager extends Component {
                 this.animator.flipReveal(revNode, () => {
                     cardToFlip.faceUp = true;
                     revComp.refreshVisual();
+                    SoundManager.playCardFlip();
                 });
             }
         }

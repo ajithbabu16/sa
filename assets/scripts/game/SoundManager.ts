@@ -43,41 +43,115 @@ export class SoundManager {
         const ctx = this.getContext();
         if (!ctx) return;
 
-        try {
-            const now = ctx.currentTime + delay;
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
+        const schedule = () => {
+            try {
+                const now = ctx.currentTime + delay;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
 
-            osc.type = type;
-            osc.frequency.setValueAtTime(freq, now);
-            if (endFreq !== freq) {
-                osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, now);
+                if (endFreq !== freq) {
+                    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+                }
+
+                gain.gain.setValueAtTime(0.0001, now);
+                gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now);
+                osc.stop(now + duration + 0.025);
+            } catch {
+                // Ignore transient audio playback errors.
             }
+        };
 
-            gain.gain.setValueAtTime(0.0001, now);
-            gain.gain.linearRampToValueAtTime(volume, now + 0.012);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        if (ctx.state === 'suspended') {
+            ctx.resume().then(schedule).catch(() => {});
+        } else {
+            schedule();
+        }
+    }
 
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now);
-            osc.stop(now + duration + 0.02);
-        } catch {
-            // Ignore transient audio playback errors.
+    /**
+     * Plays a crisp filtered white-noise burst to emulate real cardstock flicking/flipping.
+     */
+    private static playPaperNoise(
+        duration: number,
+        startFreq: number,
+        endFreq: number,
+        q: number,
+        volume: number,
+        delay = 0
+    ): void {
+        const ctx = this.getContext();
+        if (!ctx) return;
+
+        const schedule = () => {
+            try {
+                const sampleRate = ctx.sampleRate;
+                const length = Math.max(1, Math.floor(sampleRate * duration));
+                const buffer = ctx.createBuffer(1, length, sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < length; i++) {
+                    data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+                }
+
+                const src = ctx.createBufferSource();
+                src.buffer = buffer;
+
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.Q.setValueAtTime(q, ctx.currentTime + delay);
+
+                const now = ctx.currentTime + delay;
+                filter.frequency.setValueAtTime(startFreq, now);
+                filter.frequency.exponentialRampToValueAtTime(Math.max(120, endFreq), now + duration);
+
+                const gain = ctx.createGain();
+                gain.gain.setValueAtTime(0.0001, now);
+                gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+                src.connect(filter);
+                filter.connect(gain);
+                gain.connect(ctx.destination);
+                src.start(now);
+                src.stop(now + duration + 0.025);
+            } catch {
+                // Ignore transient audio playback errors.
+            }
+        };
+
+        if (ctx.state === 'suspended') {
+            ctx.resume().then(schedule).catch(() => {});
+        } else {
+            schedule();
         }
     }
 
     public static playCardLift(): void {
-        this.playTone(340, 480, 0.06, 'sine', 0.08);
+        this.playPaperNoise(0.05, 1100, 1800, 1.4, 0.09);
+        this.playTone(320, 460, 0.05, 'sine', 0.05);
+    }
+
+    /** Crisp real cardstock flick/flip sound for Draw Pile deals and tableau reveals. */
+    public static playCardFlip(): void {
+        // Airy paper-edge whoosh sweeping upward + soft crisp snap
+        this.playPaperNoise(0.11, 850, 2400, 1.2, 0.16);
+        this.playTone(260, 420, 0.075, 'triangle', 0.045, 0.03);
     }
 
     public static playCardDraw(): void {
-        this.playTone(260, 560, 0.09, 'triangle', 0.09);
+        this.playCardFlip();
     }
 
     public static playCardPlace(): void {
-        this.playTone(220, 140, 0.08, 'triangle', 0.12);
-        this.playTone(520, 620, 0.06, 'sine', 0.06, 0.02);
+        this.playPaperNoise(0.05, 650, 950, 1.6, 0.08);
+        this.playTone(220, 135, 0.075, 'triangle', 0.12);
+        this.playTone(520, 620, 0.055, 'sine', 0.05, 0.02);
     }
 
     public static playCategoryMatch(progressRatio = 0.5): void {
@@ -93,8 +167,16 @@ export class SoundManager {
         });
     }
 
+    /** Clearly audible friendly double-tap wooden rattle synced to card shake animation. */
+    public static playCardShake(): void {
+        this.playTone(340, 180, 0.075, 'triangle', 0.28, 0);
+        this.playPaperNoise(0.06, 900, 520, 1.5, 0.22, 0);
+        this.playTone(260, 140, 0.085, 'triangle', 0.24, 0.078);
+        this.playPaperNoise(0.06, 760, 420, 1.5, 0.18, 0.078);
+    }
+
     public static playInvalid(): void {
-        this.playTone(190, 130, 0.14, 'sawtooth', 0.06);
+        this.playCardShake();
     }
 
     public static playUndo(): void {

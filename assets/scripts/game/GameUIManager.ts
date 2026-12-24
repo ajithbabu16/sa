@@ -68,10 +68,10 @@ export class GameUIManager extends Component {
             }
         });
 
-        const topY = 1295;
+        const topY = 1320;
 
-        // 1. Top-Left Circular Glossy Orange Settings Button (exact match to Screenshot 2)
-        this.makeSettingsButton(parent, 'SettingsButton', -565, topY, 138, () => {
+        // 1. Top-Left Circular Glossy Orange Settings Button
+        this.makeSettingsButton(parent, 'SettingsButton', -560, topY, 148, () => {
             SoundManager.playCardLift();
             this.showToast('Tap Reset below to restart level', 1.4);
         });
@@ -175,10 +175,10 @@ export class GameUIManager extends Component {
         container.addComponent(UITransform).setContentSize(600, 220);
         parent.addChild(container);
 
-        // 1. Raised Level arch tab tucked behind top center
-        const tabW = 310;
-        const tabH = 74;
-        const tabY = 60;
+        // 1. Raised Level arch tab tucked behind top center (raised high so text is NEVER clipped!)
+        const tabW = 316;
+        const tabH = 78;
+        const tabY = 76;
         const tabNode = new Node('LevelTab');
         tabNode.layer = Layers.Enum.UI_2D;
         tabNode.setPosition(0, tabY, 0);
@@ -187,12 +187,12 @@ export class GameUIManager extends Component {
         tg.fillColor = new Color(6, 66, 128, 255);    // #064280
         tg.strokeColor = new Color(92, 225, 255, 255); // #5CE1FF
         tg.lineWidth = 4;
-        tg.roundRect(-tabW * 0.5, -tabH * 0.5, tabW, tabH, 32);
+        tg.roundRect(-tabW * 0.5, -tabH * 0.5, tabW, tabH, 34);
         tg.fill();
         tg.stroke();
         container.addChild(tabNode);
 
-        this.levelLabel = this.makeLabel(tabNode, 'LevelLabel', 'Level 1', 0, 12, 260, 46, 36, '#EAF8FF', true);
+        this.levelLabel = this.makeLabel(tabNode, 'LevelLabel', 'Level 1', 0, 2, 270, 54, 38, '#EAF8FF', true);
         this.levelLabel.enableOutline = true;
         this.levelLabel.outlineColor = new Color(3, 38, 82, 220);
         this.levelLabel.outlineWidth = 2;

@@ -1,4 +1,4 @@
-import { _decorator, Color, Component, Graphics, Label, Layers, Node, UITransform, Vec2 } from 'cc';
+import { _decorator, Color, Component, Graphics, Label, Layers, Node, resources, Sprite, SpriteFrame, UITransform, Vec2 } from 'cc';
 import { CardData } from './GameTypes';
 
 const { ccclass } = _decorator;
@@ -24,8 +24,20 @@ export class CardRenderer extends Component {
     private width: number = 280;
     private height: number = 380;
 
+    private static cachedBackFrame: SpriteFrame | null = null;
+    private static backFrameLoading = false;
+    private static backFrameWaiters: Array<(sf: SpriteFrame) => void> = [];
+
+    private static cachedFaceFrame: SpriteFrame | null = null;
+    private static faceFrameLoading = false;
+    private static faceFrameWaiters: Array<(sf: SpriteFrame) => void> = [];
+
     private shadowGfx: Graphics | null = null;
     private bodyGfx: Graphics | null = null;
+    private backSpriteNode: Node | null = null;
+    private backSprite: Sprite | null = null;
+    private faceSpriteNode: Node | null = null;
+    private faceSprite: Sprite | null = null;
     private badgeGfx: Graphics | null = null;
     private mainLabel: Label | null = null;
     private topLabel: Label | null = null;
@@ -42,8 +54,8 @@ export class CardRenderer extends Component {
     private readonly colorShadow = new Color(18, 62, 120, 75);         // Soft blue shadow on playfield
     private readonly colorHint = new Color(255, 224, 64, 255);         // Pulsing gold glow
     private readonly colorSelected = new Color(56, 212, 255, 255);     // Bright cyan-blue highlight border #38D4FF
-    private readonly colorTextDark = new Color(74, 54, 40, 255);       // Warm espresso #4A3628
-    private readonly colorTextMuted = new Color(105, 80, 58, 255);
+    private readonly colorTextDark = new Color(98, 60, 37, 255);        // Exact sampled #623C25 cocoa-espresso
+    private readonly colorTextMuted = new Color(157, 97, 41, 255);
 
     public configure(width: number, height: number): void {
         this.width = width;
@@ -60,6 +72,32 @@ export class CardRenderer extends Component {
         }
         this.shadowGfx = this.createGraphicsChild('Shadow', this.width, this.height);
         this.bodyGfx = this.createGraphicsChild('Body', this.width, this.height);
+
+        // High-res 2x Retina card_back.png sprite matching Screenshot 2 palm-fan pattern
+        const backNode = new Node('CardBackSprite');
+        backNode.layer = Layers.Enum.UI_2D;
+        const backUT = backNode.addComponent(UITransform);
+        backUT.setContentSize(this.width, this.height);
+        const sp = backNode.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        backNode.active = false;
+        this.node.addChild(backNode);
+        this.backSpriteNode = backNode;
+        this.backSprite = sp;
+        this.ensureBackFrameLoaded();
+
+        // High-res 2x Retina card_face.png (exact silky #FFF9EF -> #FFECCB vertical gradient!)
+        const faceNode = new Node('CardFaceSprite');
+        faceNode.layer = Layers.Enum.UI_2D;
+        faceNode.addComponent(UITransform).setContentSize(this.width, this.height);
+        const fsp = faceNode.addComponent(Sprite);
+        fsp.sizeMode = Sprite.SizeMode.CUSTOM;
+        faceNode.active = false;
+        this.node.addChild(faceNode);
+        this.faceSpriteNode = faceNode;
+        this.faceSprite = fsp;
+        this.ensureFaceFrameLoaded();
+
         this.badgeGfx = this.createGraphicsChild('Badge', this.width, this.height);
         this.diamondGfx = this.createGraphicsChild('Diamond', this.width, this.height);
 
@@ -103,6 +141,78 @@ export class CardRenderer extends Component {
         return lbl;
     }
 
+    private ensureBackFrameLoaded(): void {
+        if (CardRenderer.cachedBackFrame) {
+            if (this.backSprite && this.backSprite.isValid) {
+                this.backSprite.spriteFrame = CardRenderer.cachedBackFrame;
+            }
+            return;
+        }
+        // Queue this card so EVERY card updates instantly the moment card_back.png finishes loading!
+        CardRenderer.backFrameWaiters.push((sf: SpriteFrame) => {
+            if (this.backSprite && this.backSprite.isValid) {
+                this.backSprite.spriteFrame = sf;
+                if (this.backSpriteNode && this.bodyGfx) {
+                    const card = this.node.getComponent('Card') as { data?: CardData } | null;
+                    if (!card?.data?.faceUp) {
+                        this.bodyGfx.clear();
+                        this.backSpriteNode.active = true;
+                    }
+                }
+            }
+        });
+        if (CardRenderer.backFrameLoading) {
+            return;
+        }
+        CardRenderer.backFrameLoading = true;
+        resources.load('branding/card_back/spriteFrame', SpriteFrame, (err, sf) => {
+            CardRenderer.backFrameLoading = false;
+            if (!err && sf) {
+                CardRenderer.cachedBackFrame = sf;
+                const waiters = CardRenderer.backFrameWaiters.splice(0, CardRenderer.backFrameWaiters.length);
+                for (const cb of waiters) {
+                    cb(sf);
+                }
+            } else {
+                CardRenderer.backFrameWaiters.length = 0;
+            }
+        });
+    }
+
+    private ensureFaceFrameLoaded(): void {
+        if (CardRenderer.cachedFaceFrame) {
+            if (this.faceSprite && this.faceSprite.isValid) {
+                this.faceSprite.spriteFrame = CardRenderer.cachedFaceFrame;
+            }
+            return;
+        }
+        CardRenderer.faceFrameWaiters.push((sf: SpriteFrame) => {
+            if (this.faceSprite && this.faceSprite.isValid) {
+                this.faceSprite.spriteFrame = sf;
+                const card = this.node.getComponent('Card') as { data?: CardData } | null;
+                if (card?.data?.faceUp && card.data.type !== 'category' && this.faceSpriteNode) {
+                    this.faceSpriteNode.active = true;
+                }
+            }
+        });
+        if (CardRenderer.faceFrameLoading) {
+            return;
+        }
+        CardRenderer.faceFrameLoading = true;
+        resources.load('branding/card_face/spriteFrame', SpriteFrame, (err, sf) => {
+            CardRenderer.faceFrameLoading = false;
+            if (!err && sf) {
+                CardRenderer.cachedFaceFrame = sf;
+                const waiters = CardRenderer.faceFrameWaiters.splice(0, CardRenderer.faceFrameWaiters.length);
+                for (const cb of waiters) {
+                    cb(sf);
+                }
+            } else {
+                CardRenderer.faceFrameWaiters.length = 0;
+            }
+        });
+    }
+
     public render(data: CardData, opts: CardRenderOptions = {}): void {
         this.ensureLayers();
 
@@ -129,38 +239,34 @@ export class CardRenderer extends Component {
         this.bottomLabel!.string = '';
         this.mainLabel!.node.angle = 0;
 
-        // Face-down patterned orange card back
+        // Face-down patterned coral-peach card back (2x Retina palm-fan card_back.png!)
         if (!data.faceUp) {
-            bg.fillColor = Color.WHITE;
-            bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
-            bg.fill();
-
-            const pad = 10;
-            bg.fillColor = this.colorBackBg;
-            bg.roundRect(-w * 0.5 + pad, -h * 0.5 + pad, w - pad * 2, h - pad * 2, Math.max(8, r - 6));
-            bg.fill();
-
-            // Subtle woven diamond motif on back
-            badge.fillColor = this.colorBackInner;
-            const cols = 3;
-            const rows = 4;
-            const stepX = (w - pad * 4) / cols;
-            const stepY = (h - pad * 4) / rows;
-            for (let row = 0; row < rows; row++) {
-                for (let col = 0; col < cols; col++) {
-                    const cx = -w * 0.5 + pad * 2 + stepX * (col + 0.5);
-                    const cy = -h * 0.5 + pad * 2 + stepY * (row + 0.5);
-                    const dw = stepX * 0.28;
-                    const dh = stepY * 0.28;
-                    badge.moveTo(cx, cy + dh);
-                    badge.lineTo(cx + dw, cy);
-                    badge.lineTo(cx, cy - dh);
-                    badge.lineTo(cx - dw, cy);
-                    badge.close();
-                    badge.fill();
+            if (this.faceSpriteNode) {
+                this.faceSpriteNode.active = false;
+            }
+            if (this.backSpriteNode && this.backSprite) {
+                if (CardRenderer.cachedBackFrame) {
+                    this.backSprite.spriteFrame = CardRenderer.cachedBackFrame;
+                } else {
+                    // Fallback coral base while card_back.png finishes async load
+                    bg.fillColor = Color.WHITE;
+                    bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+                    bg.fill();
+                    bg.fillColor = new Color(247, 152, 114, 255);
+                    bg.roundRect(-w * 0.5 + 11, -h * 0.5 + 11, w - 22, h - 22, Math.max(8, r - 8));
+                    bg.fill();
+                    this.ensureBackFrameLoaded();
                 }
+                this.backSpriteNode.active = true;
             }
             return;
+        }
+
+        if (this.backSpriteNode) {
+            this.backSpriteNode.active = false;
+        }
+        if (this.faceSpriteNode) {
+            this.faceSpriteNode.active = false;
         }
 
         // Face-up cream card body
@@ -199,25 +305,26 @@ export class CardRenderer extends Component {
             bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 10));
             bg.fill();
         } else {
-            // Exact match to Screenshot 2: crisp pure white outer rounded border + seamless warm cream face
-            bg.fillColor = new Color(214, 204, 190, 255);
-            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
-            bg.fill();
-
-            bg.fillColor = Color.WHITE;
-            bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
-            bg.fill();
-
-            const frame = 12;
-            bg.fillColor = new Color(255, 248, 234, 255); // Clean seamless #FFF8EA (no seam box!)
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
-            bg.fill();
+            // Exact match to Actor screenshot: silky 2x Retina card_face.png gradient (#FFF9EF -> #FFECCB)
+            if (this.faceSpriteNode && this.faceSprite && CardRenderer.cachedFaceFrame) {
+                this.faceSprite.spriteFrame = CardRenderer.cachedFaceFrame;
+                this.faceSpriteNode.active = true;
+            } else {
+                bg.fillColor = Color.WHITE;
+                bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
+                bg.fill();
+                const frame = 12;
+                bg.fillColor = new Color(255, 245, 228, 255);
+                bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
+                bg.fill();
+                this.ensureFaceFrameLoaded();
+            }
 
             if (isHighlighted) {
-                bg.lineWidth = 12;
-                bg.strokeColor = opts.selected ? this.colorSelected : this.colorHint;
-                bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
-                bg.stroke();
+                badge.lineWidth = 12;
+                badge.strokeColor = opts.selected ? this.colorSelected : this.colorHint;
+                badge.roundRect(-w * 0.5, -h * 0.5, w, h, r);
+                badge.stroke();
             }
         }
 
