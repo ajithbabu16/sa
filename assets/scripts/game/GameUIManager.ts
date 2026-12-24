@@ -89,13 +89,14 @@ export class GameUIManager extends Component {
             this.onDebugFinishClicked?.();
         });
 
-        // Bottom-right exact glossy ORANGE Hint + Undo buttons matching Screenshot 1
-        this.makeGlossyOrangeHintButton(parent, 'HintButton', 250, bottomY, 206, () => {
+        // Bottom-right exact glossy ORANGE Hint + Undo buttons matching Screenshot 4
+        // Wider airy gap matching Screenshot 4 (195 vs 510 = 315px center-to-center)
+        this.makeGlossyOrangeHintButton(parent, 'HintButton', 195, bottomY, 206, () => {
             SoundManager.playCardLift();
             this.onHintClicked?.();
         });
 
-        this.makeGlossyOrangeUndoButton(parent, 'UndoButton', 505, bottomY, 206, () => {
+        this.makeGlossyOrangeUndoButton(parent, 'UndoButton', 510, bottomY, 206, () => {
             this.onUndoClicked?.();
         });
 
@@ -312,28 +313,46 @@ export class GameUIManager extends Component {
         fg.circle(0, 0, innerR);
         fg.stroke();
 
-        // Crisp white 8-tooth gear glyph with dark brown outline
-        const drawGear = (fill: Color, scale: number) => {
+        // Exact 6-tooth mechanical gear glyph matching Screenshot 5 (flat-topped teeth + 3D brown drop shadow)
+        const drawMechanicalGear = (ox: number, oy: number, fill: Color, expand = 0) => {
             fg.fillColor = fill;
-            const teeth = 8;
+            const teeth = 6;
+            const toothW = 20 + expand;
+            const toothL = 33 + expand * 0.5;
+            const coreR = 23 + expand * 0.5;
+
             for (let i = 0; i < teeth; i++) {
-                const a = (i * Math.PI * 2) / teeth;
-                const cx = Math.cos(a) * 26 * scale;
-                const cy = 2 + Math.sin(a) * 26 * scale;
-                fg.circle(cx, cy, 8 * scale);
+                const a = (i * Math.PI * 2) / teeth + Math.PI / 2;
+                const cos = Math.cos(a);
+                const sin = Math.sin(a);
+                const tx = -sin;
+                const ty = cos;
+                const hw = toothW * 0.5;
+                const rIn = 14;
+                const rOut = toothL;
+
+                fg.moveTo(ox + cos * rIn - tx * hw, oy + sin * rIn - ty * hw);
+                fg.lineTo(ox + cos * rOut - tx * (hw * 0.86), oy + sin * rOut - ty * (hw * 0.86));
+                fg.lineTo(ox + cos * rOut + tx * (hw * 0.86), oy + sin * rOut + ty * (hw * 0.86));
+                fg.lineTo(ox + cos * rIn + tx * hw, oy + sin * rIn + ty * hw);
+                fg.close();
                 fg.fill();
             }
-            fg.circle(0, 2, 23 * scale);
+            fg.circle(ox, oy, coreR);
             fg.fill();
         };
-        drawGear(new Color(106, 59, 8, 255), 1.12);
-        drawGear(Color.WHITE, 1.0);
-        // Center gear hole
-        fg.fillColor = new Color(106, 59, 8, 255);
-        fg.circle(0, 2, 11);
+
+        // Deep warm-brown 3D drop bevel underneath gear + thin outer outline
+        drawMechanicalGear(0, -4, new Color(110, 61, 8, 255), 5);
+        drawMechanicalGear(0, 2, new Color(110, 61, 8, 255), 3);
+        drawMechanicalGear(0, 2, Color.WHITE, 0);
+
+        // Center gear hole matching Screenshot 5 (brown rim + orange fill)
+        fg.fillColor = new Color(110, 61, 8, 255);
+        fg.circle(0, 2, 11.5);
         fg.fill();
         fg.fillColor = new Color(245, 157, 18, 255);
-        fg.circle(0, 2, 7.5);
+        fg.circle(0, 1, 8.5);
         fg.fill();
         root.addChild(face);
 
@@ -636,26 +655,26 @@ export class GameUIManager extends Component {
         g.stroke();
         root.addChild(iconNode);
 
-        // Top-right white circular badge with bold black Play triangle (exact match!)
+        // Top-right white circular badge with bold black Play triangle (exact match to Screenshot 4!)
         const badge = new Node('HintPlayBadge');
         badge.layer = Layers.Enum.UI_2D;
-        badge.setPosition(size * 0.34, size * 0.38, 8);
-        badge.addComponent(UITransform).setContentSize(68, 68);
+        badge.setPosition(size * 0.36, size * 0.40, 8);
+        badge.addComponent(UITransform).setContentSize(76, 76);
         const pb = badge.addComponent(Graphics);
-        pb.fillColor = new Color(30, 40, 56, 70);
-        pb.circle(0, -4, 30);
+        pb.fillColor = new Color(30, 40, 56, 75);
+        pb.circle(0, -4, 34);
         pb.fill();
         pb.fillColor = Color.WHITE;
         pb.strokeColor = new Color(72, 76, 84, 255);
         pb.lineWidth = 4;
-        pb.circle(0, 0, 29);
+        pb.circle(0, 0, 33);
         pb.fill();
         pb.stroke();
         // Bold black play triangle pointing right
         pb.fillColor = new Color(18, 18, 20, 255);
-        pb.moveTo(-8, 13);
-        pb.lineTo(14, 0);
-        pb.lineTo(-8, -13);
+        pb.moveTo(-9, 15);
+        pb.lineTo(16, 0);
+        pb.lineTo(-9, -15);
         pb.close();
         pb.fill();
         root.addChild(badge);
@@ -707,22 +726,22 @@ export class GameUIManager extends Component {
         g.fill();
         root.addChild(iconNode);
 
-        // Live red undo-count badge in top-right corner with dark maroon border
+        // Live red undo-count badge in top-right corner with dark maroon border (exact match to Screenshot 4!)
         const badge = new Node('UndoBadge');
         badge.layer = Layers.Enum.UI_2D;
-        badge.setPosition(size * 0.35, size * 0.38, 8);
-        badge.addComponent(UITransform).setContentSize(68, 68);
+        badge.setPosition(size * 0.36, size * 0.40, 8);
+        badge.addComponent(UITransform).setContentSize(76, 76);
         const bg = badge.addComponent(Graphics);
-        bg.fillColor = new Color(30, 40, 56, 70);
-        bg.circle(0, -4, 30);
+        bg.fillColor = new Color(30, 40, 56, 75);
+        bg.circle(0, -4, 34);
         bg.fill();
         bg.fillColor = new Color(232, 20, 28, 255);
         bg.strokeColor = new Color(122, 11, 16, 255);
         bg.lineWidth = 4;
-        bg.circle(0, 0, 29);
+        bg.circle(0, 0, 33);
         bg.fill();
         bg.stroke();
-        this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 1, 52, 52, 34, '#FFFFFF', true);
+        this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 1, 58, 58, 38, '#FFFFFF', true);
         badge.active = false;
         root.addChild(badge);
         this.undoBadgeNode = badge;
