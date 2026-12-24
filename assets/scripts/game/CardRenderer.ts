@@ -170,61 +170,47 @@ export class CardRenderer extends Component {
 
         if (isCategory && showActiveWordHeader && !opts.selected && !opts.hinted) {
             // Exact match to Screenshot 2 ("Tree" floating tab + white-bordered "Branch" 2/4 card)
-            bg.fillColor = new Color(214, 204, 190, 255); // Subtle lower edge bevel
+            // Seamless warm cream face — NO abrupt horizontal seam line!
+            bg.fillColor = new Color(214, 204, 190, 255);
             bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
             bg.fill();
 
-            bg.fillColor = Color.WHITE; // Crisp pure white outer frame
-            bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
-            bg.fill();
-
-            const frame = 11;
-            bg.fillColor = new Color(255, 250, 240, 255); // Smooth warm ivory body
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
-            bg.fill();
-
-            bg.fillColor = new Color(255, 238, 214, 145); // Soft warm peach-cream lower tint
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.38, Math.max(10, r - 8));
-            bg.fill();
-        } else if (isCategory && !opts.selected && !opts.hinted) {
-            // Exact match to Screenshot 2: thick 3D sunlit gold rounded frame
-            // (deep amber bottom lip #F0A314 + bright yellow-gold main rim #FFD82B + warm cream face #FFF9EC)
-            bg.fillColor = new Color(238, 160, 18, 255); // #EEA012 bottom amber depth
-            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
-            bg.fill();
-
-            bg.fillColor = new Color(255, 214, 42, 255); // #FFD62A bright sunlit gold frame
-            bg.roundRect(-w * 0.5, -h * 0.5 + 3, w, h - 3, r);
-            bg.fill();
-
-            // Subtle warm cream inner face inset (14px thick gold border!)
-            const frame = 14;
-            bg.fillColor = new Color(255, 249, 236, 255); // #FFF9EC
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 10));
-            bg.fill();
-
-            // Very soft warm cream-apricot tint near bottom edge (matches Screenshot 2!)
-            bg.fillColor = new Color(255, 241, 214, 150);
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.34, Math.max(10, r - 10));
-            bg.fill();
-        } else {
-            // Exact match to Screenshot 2: crisp pure white outer rounded border + warm cream face
-            bg.fillColor = new Color(214, 204, 190, 255); // Subtle lower bevel
-            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
-            bg.fill();
-
-            bg.fillColor = Color.WHITE; // Crisp pure white outer frame
+            bg.fillColor = Color.WHITE;
             bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
             bg.fill();
 
             const frame = 12;
-            bg.fillColor = new Color(255, 250, 240, 255); // Smooth warm ivory body
+            bg.fillColor = new Color(255, 248, 234, 255); // Clean seamless #FFF8EA
             bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
             bg.fill();
+        } else if (isCategory && !opts.selected && !opts.hinted) {
+            // Exact match to Screenshot 2: thick 3D sunlit gold rounded frame
+            // (deep amber bottom lip #EEA012 + bright yellow-gold main rim #FFD62A + seamless warm cream face)
+            bg.fillColor = new Color(238, 160, 18, 255);
+            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
+            bg.fill();
 
-            // Soft peach-cream blush near bottom edge
-            bg.fillColor = new Color(255, 238, 214, 140);
-            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h * 0.36, Math.max(10, r - 8));
+            bg.fillColor = new Color(255, 214, 42, 255);
+            bg.roundRect(-w * 0.5, -h * 0.5 + 3, w, h - 3, r);
+            bg.fill();
+
+            const frame = 14;
+            bg.fillColor = new Color(255, 248, 234, 255); // Clean seamless #FFF8EA (no seam box!)
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 10));
+            bg.fill();
+        } else {
+            // Exact match to Screenshot 2: crisp pure white outer rounded border + seamless warm cream face
+            bg.fillColor = new Color(214, 204, 190, 255);
+            bg.roundRect(-w * 0.5, -h * 0.5 - 3, w, h + 3, r);
+            bg.fill();
+
+            bg.fillColor = Color.WHITE;
+            bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
+            bg.fill();
+
+            const frame = 12;
+            bg.fillColor = new Color(255, 248, 234, 255); // Clean seamless #FFF8EA (no seam box!)
+            bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
             bg.fill();
 
             if (isHighlighted) {
@@ -237,12 +223,12 @@ export class CardRenderer extends Component {
 
         if (isCategory) {
             if (opts.wasteSidePeek) {
-                // Show category title vertically centered inside the slim right strip of the waste fan
-                this.mainLabel!.node.setPosition(w * 0.375, 0, 0);
+                // Crisp vertical title centered inside the slim right strip of the waste fan
+                this.mainLabel!.node.setPosition(w * 0.37, 0, 0);
                 this.mainLabel!.node.angle = -90;
                 this.mainLabel!.string = data.categoryName;
-                this.mainLabel!.color = new Color(104, 72, 48, 255);
-                this.mainLabel!.fontSize = data.categoryName.length > 9 ? 28 : 32;
+                this.mainLabel!.color = new Color(96, 66, 44, 255);
+                this.mainLabel!.fontSize = data.categoryName.length > 7 ? 32 : 38;
                 this.topLabel!.string = '';
                 this.bottomLabel!.string = '';
                 return;
@@ -323,7 +309,7 @@ export class CardRenderer extends Component {
                 this.mainLabel!.node.setPosition(0, -10, 0);
                 this.mainLabel!.string = opts.categoryTitleText ?? data.categoryName;
                 this.mainLabel!.color = new Color(85, 54, 36, 255); // #553624
-                this.mainLabel!.fontSize = (opts.categoryTitleText ?? data.categoryName).length > 9 ? 40 : 48;
+                this.mainLabel!.fontSize = (opts.categoryTitleText ?? data.categoryName).length > 8 ? 46 : 54;
 
                 this.bottomLabel!.node.setPosition(0, -h * 0.5 + 52, 0);
                 this.bottomLabel!.string = opts.categoryProgressText ?? `0/${data.totalInCategory}`;
@@ -332,13 +318,13 @@ export class CardRenderer extends Component {
             }
         } else {
             if (opts.wasteSidePeek) {
-                // Vertical rotated text neatly centered inside the slim exposed right strip of the waste fan
+                // Crisp vertical rotated text neatly centered inside the slim exposed right strip of the waste fan
                 const peekText = isCategory ? data.categoryName : data.word;
-                this.mainLabel!.node.setPosition(w * 0.375, 0, 0);
+                this.mainLabel!.node.setPosition(w * 0.37, 0, 0);
                 this.mainLabel!.node.angle = -90;
                 this.mainLabel!.string = peekText;
-                this.mainLabel!.color = new Color(104, 72, 48, 255);
-                this.mainLabel!.fontSize = peekText.length > 9 ? 28 : 32;
+                this.mainLabel!.color = new Color(96, 66, 44, 255);
+                this.mainLabel!.fontSize = peekText.length > 7 ? 32 : 38;
                 this.topLabel!.string = '';
                 this.bottomLabel!.string = '';
                 return;
@@ -348,7 +334,7 @@ export class CardRenderer extends Component {
             this.mainLabel!.node.angle = 0;
             this.mainLabel!.string = data.word;
             this.mainLabel!.color = this.colorTextDark;
-            this.mainLabel!.fontSize = data.word.length > 9 ? 36 : 44;
+            this.mainLabel!.fontSize = data.word.length > 8 ? 44 : 54;
             this.bottomLabel!.string = '';
             this.topLabel!.string = '';
         }

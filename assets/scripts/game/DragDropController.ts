@@ -58,6 +58,7 @@ export class DragDropController {
         this.originalPositions = [];
         this.originalSiblingIndices = [];
         this.hasMovedSignificantly = false;
+        this.hasLifted = false;
 
         for (const id of stackIds) {
             const n = this.getCardNode(id);
@@ -67,14 +68,12 @@ export class DragDropController {
             this.dragStack.push(n);
             this.originalPositions.push(anchorPos);
             this.originalSiblingIndices.push(n.getSiblingIndex());
-            if (this.animator) {
-                this.animator.lift(n);
-            } else {
-                n.setSiblingIndex(this.dragLayerParent.children.length - 1);
-            }
         }
-        SoundManager.playCardLift();
+        // Do NOT lift / re-order sibling indices on TOUCH_START!
+        // Only lift once the user actually drags (> 12px) so tapping never flickers cards beneath.
     }
+
+    private hasLifted = false;
 
     private onMove(e: EventTouch): void {
         if (!this.dragCard || this.dragStack.length === 0) {
@@ -83,8 +82,19 @@ export class DragDropController {
         const uiLoc = e.getUILocation();
         const dx = uiLoc.x - this.startWorldPos.x;
         const dy = uiLoc.y - this.startWorldPos.y;
-        if (Math.hypot(dx, dy) > 16) {
+        if (Math.hypot(dx, dy) > 12) {
             this.hasMovedSignificantly = true;
+            if (!this.hasLifted) {
+                this.hasLifted = true;
+                for (const n of this.dragStack) {
+                    if (this.animator) {
+                        this.animator.lift(n);
+                    } else {
+                        n.setSiblingIndex(this.dragLayerParent.children.length - 1);
+                    }
+                }
+                SoundManager.playCardLift();
+            }
         }
 
         const ut = this.dragLayerParent.getComponent(UITransform);
@@ -116,18 +126,23 @@ export class DragDropController {
         const nodes = this.dragStack.slice();
         const origPos = this.originalPositions.slice();
         const origSib = this.originalSiblingIndices.slice();
+        const didLift = this.hasLifted;
 
         this.dragCard = null;
         this.dragIds = [];
         this.dragStack = [];
+        this.hasLifted = false;
 
         if (!this.hasMovedSignificantly) {
-            // Stop any active shake tween and snap strictly back to canonical homePos
-            nodes.forEach((n, i) => {
-                n.setScale(1, 1, 1);
-                n.setPosition(origPos[i]);
-                n.setSiblingIndex(origSib[i]);
-            });
+            if (didLift) {
+                const order = nodes.map((n, i) => ({ n, pos: origPos[i], sib: origSib[i] }))
+                    .sort((a, b) => a.sib - b.sib);
+                order.forEach(({ n, pos, sib }) => {
+                    n.setScale(1, 1, 1);
+                    n.setPosition(pos);
+                    n.setSiblingIndex(sib);
+                });
+            }
             this.callbacks.onCardTapped(card, stackIds);
             return;
         }
@@ -140,15 +155,17 @@ export class DragDropController {
         }
         if (!dropAccepted) {
             SoundManager.playInvalid();
-            nodes.forEach((n, i) => {
+            const order = nodes.map((n, i) => ({ n, pos: origPos[i], sib: origSib[i] }))
+                .sort((a, b) => a.sib - b.sib);
+            order.forEach(({ n, pos, sib }) => {
                 if (this.animator) {
-                    this.animator.invalid(n, origPos[i].x, origPos[i].y, () => {
-                        n.setSiblingIndex(origSib[i]);
+                    this.animator.invalid(n, pos.x, pos.y, () => {
+                        n.setSiblingIndex(sib);
                     });
                 } else {
                     n.setScale(1, 1, 1);
-                    n.setPosition(origPos[i]);
-                    n.setSiblingIndex(origSib[i]);
+                    n.setPosition(pos);
+                    n.setSiblingIndex(sib);
                 }
             });
         }

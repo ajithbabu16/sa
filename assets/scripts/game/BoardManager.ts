@@ -65,8 +65,8 @@ export class BoardManager extends Component {
         cardWidth: 312,
         cardHeight: 424,
         columnGap: 30,
-        tableauOverlapDown: 44,
-        tableauOverlapUp: 86,
+        tableauOverlapDown: 56,
+        tableauOverlapUp: 88,
         categoryRowY: 260,
         tableauTopY: -270,
         drawPileX: 513,
@@ -159,10 +159,12 @@ export class BoardManager extends Component {
         const remainingCats = shuffledCats.slice(initialCatsOnBoard);
         const pool = [...remainingCats, ...shuffledWords];
 
-        // Fill each column with 2 face-down cards + 1 face-up card (matching reference look!)
+        // Exact staircase tableau deal matching Screenshot 2:
+        // Col 0: 4 backs + face-up, Col 1: 3 backs + face-up, Col 2: 2 backs + face-up, Col 3: 1 back + face-up.
         const dealtPool = this.deck.shuffleSeeded(pool, levelNum * 53 + 11);
+        const staircaseDownCounts = levelNum >= 2 ? [4, 3, 2, 1] : [3, 2, 2, 1];
         for (let c = 0; c < 4; c++) {
-            const downCount = c < 3 ? 2 : 1;
+            const downCount = staircaseDownCounts[c];
             for (let d = 0; d < downCount; d++) {
                 const next = dealtPool.pop();
                 if (next) {
@@ -401,6 +403,16 @@ export class BoardManager extends Component {
         this.clearHints();
         this.tutorial.hide();
 
+        // Capture old waste card positions BEFORE mutating/refreshing so they glide smoothly instead of snapping!
+        const prevWastePositions = new Map<string, Vec3>();
+        for (const oldId of this.drawPile.getWastePile()) {
+            const oldNode = this.cardNodes.get(oldId);
+            if (oldNode && oldNode.active) {
+                prevWastePositions.set(oldId, oldNode.position.clone());
+            }
+        }
+
+        const prevDrawCount = this.drawPile.getDrawCount();
         const before = this.captureSnapshot();
         const res = this.drawPile.drawTop();
         if (res.action === 'empty') {
@@ -415,7 +427,7 @@ export class BoardManager extends Component {
             const card = this.deck.getCard(res.cardId);
             if (!card) return;
 
-            // Temporarily keep drawn card face-down so flip animation reveals face cleanly at midpoint!
+            // Keep drawn card face-down until midpoint so flip reveals face seamlessly with zero blink
             card.faceUp = false;
             const wasteIds = this.drawPile.getWastePile();
             const stripStep = 76;
@@ -425,19 +437,35 @@ export class BoardManager extends Component {
 
             this.refreshAllVisuals();
 
-            // Smoothly slide previous waste cards to their right strip positions
+            // Hold old stock count until the deal animation completes (StockDealAnimation rule #4)
+            if (this.drawCountLabel) {
+                this.drawCountLabel.string = String(prevDrawCount);
+            }
+            if (this.drawCountBadgeNode) {
+                this.drawCountBadgeNode.active = prevDrawCount > 0;
+            }
+            this.updateDrawStackThickness(prevDrawCount);
+
+            // Smoothly glide previous waste cards from their OLD position to their new right-strip position
             for (let i = Math.max(0, wasteIds.length - visibleCount); i < wasteIds.length - 1; i++) {
                 const prevId = wasteIds[i];
                 const prevNode = this.cardNodes.get(prevId);
                 if (!prevNode) continue;
                 const depth = wasteIds.length - 1 - i; // 1 or 2
-                this.animator.slideWasteCard(prevNode, newestTargetX + depth * stripStep, this.layout.wastePileY);
+                const targetX = newestTargetX + depth * stripStep;
+                const oldPos = prevWastePositions.get(prevId);
+                if (oldPos) {
+                    prevNode.setPosition(oldPos);
+                }
+                this.animator.slideWasteCard(prevNode, targetX, this.layout.wastePileY);
             }
 
-            // Book-style flip from Draw Pile straight onto the left of the waste fan
+            // Simultaneous move + flip from stationary stock pile into draw position.
+            // Stock count updates & drag-and-drop unlocks strictly AFTER settle completes!
             const drawnNode = this.cardNodes.get(res.cardId);
             const drawnComp = this.cardComps.get(res.cardId);
             if (drawnNode && drawnComp) {
+                this.isBusy = true;
                 drawnNode.active = true;
                 drawnComp.data.faceUp = false;
                 drawnComp.refreshVisual(undefined, undefined, false);
@@ -454,11 +482,19 @@ export class BoardManager extends Component {
                         drawnComp.refreshVisual(undefined, undefined, false);
                     },
                     () => {
-                        // Guarantee exact canonical resting state after flip finishes
+                        const newCount = this.drawPile.getDrawCount();
+                        if (this.drawCountLabel) {
+                            this.drawCountLabel.string = String(newCount);
+                        }
+                        if (this.drawCountBadgeNode) {
+                            this.drawCountBadgeNode.active = newCount > 0;
+                        }
+                        this.updateDrawStackThickness(newCount);
                         drawnNode.setScale(1, 1, 1);
                         drawnNode.angle = 0;
                         drawnNode.setPosition(newestTargetX, this.layout.wastePileY, 0);
                         drawnComp.homePos.set(newestTargetX, this.layout.wastePileY, 0);
+                        this.isBusy = false;
                     }
                 );
             }
@@ -477,22 +513,29 @@ export class BoardManager extends Component {
         this.updateHUD();
     }
 
-    private handleCardTap(card: Card, stackIds: string[]): void {
+    private handleCardTap(_card: Card, stackIds: string[]): void {
         if (this.isBusy) return;
         this.clearHints();
         // Cards move strictly via Drag & Drop (no auto-placement on tap/click).
-        // Show crisp cyan-blue border + shake around canonical homePos + play subtle sound.
+        // Highlight & shake the ENTIRE stack together around canonical homePos, then re-sync z-order.
         SoundManager.playInvalid();
+        let remaining = stackIds.length;
         for (const id of stackIds) {
             const comp = this.cardComps.get(id);
-            if (comp) comp.setSelected(true);
-        }
-        this.animator.invalid(card.node, card.homePos.x, card.homePos.y, () => {
-            for (const id of stackIds) {
-                const comp = this.cardComps.get(id);
-                if (comp) comp.setSelected(false);
+            const node = this.cardNodes.get(id);
+            if (!comp || !node) {
+                remaining--;
+                continue;
             }
-        });
+            comp.setSelected(true);
+            this.animator.invalid(node, comp.homePos.x, comp.homePos.y, () => {
+                comp.setSelected(false);
+                remaining--;
+                if (remaining <= 0) {
+                    this.refreshAllVisuals();
+                }
+            });
+        }
     }
 
     /**
@@ -581,20 +624,10 @@ export class BoardManager extends Component {
         this.moves++;
         this.tutorial.hide();
 
+        let revealedCard: CardData | null = null;
         if (card.zone === 'tableau') {
             this.columns.removeStack(card.zoneIndex, stackIds);
-            const revealed = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
-            if (revealed) {
-                const revNode = this.cardNodes.get(revealed.id);
-                const revComp = this.cardComps.get(revealed.id);
-                if (revNode && revComp) {
-                    revealed.faceUp = false;
-                    this.animator.flipReveal(revNode, () => {
-                        revealed.faceUp = true;
-                        revComp.refreshVisual();
-                    });
-                }
-            }
+            revealedCard = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
         } else if (card.zone === 'waste') {
             this.drawPile.removeTopWaste(card.data.id);
         }
@@ -626,7 +659,21 @@ export class BoardManager extends Component {
                 }
             }
 
+            // Refresh layout FIRST so flipReveal tween is never cancelled by refreshAllVisuals()!
             this.refreshAllVisuals();
+            if (revealedCard) {
+                const revNode = this.cardNodes.get(revealedCard.id);
+                const revComp = this.cardComps.get(revealedCard.id);
+                if (revNode && revComp) {
+                    const cardToFlip = revealedCard;
+                    cardToFlip.faceUp = false;
+                    revComp.refreshVisual();
+                    this.animator.flipReveal(revNode, () => {
+                        cardToFlip.faceUp = true;
+                        revComp.refreshVisual();
+                    });
+                }
+            }
             this.updateHUD();
             if (slotNode) {
                 this.animator.categoryPulse(slotNode);
@@ -667,27 +714,31 @@ export class BoardManager extends Component {
         this.moves++;
         this.tutorial.hide();
 
+        let revealedCard: CardData | null = null;
         if (card.zone === 'tableau') {
             this.columns.removeStack(card.zoneIndex, stackIds);
-            const revealed = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
-            if (revealed) {
-                const revNode = this.cardNodes.get(revealed.id);
-                const revComp = this.cardComps.get(revealed.id);
-                if (revNode && revComp) {
-                    revealed.faceUp = false;
-                    this.animator.flipReveal(revNode, () => {
-                        revealed.faceUp = true;
-                        revComp.refreshVisual();
-                    });
-                }
-            }
+            revealedCard = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
         } else if (card.zone === 'waste') {
             this.drawPile.removeTopWaste(card.data.id);
         }
 
         this.columns.pushStack(targetCol, stackIds);
         SoundManager.playCardPlace();
+        // Refresh FIRST so the flipReveal tween is never cancelled!
         this.refreshAllVisuals();
+        if (revealedCard) {
+            const revNode = this.cardNodes.get(revealedCard.id);
+            const revComp = this.cardComps.get(revealedCard.id);
+            if (revNode && revComp) {
+                const cardToFlip = revealedCard;
+                cardToFlip.faceUp = false;
+                revComp.refreshVisual();
+                this.animator.flipReveal(revNode, () => {
+                    cardToFlip.faceUp = true;
+                    revComp.refreshVisual();
+                });
+            }
+        }
         this.updateHUD();
 
         // Subtle snap pulse on placed cards

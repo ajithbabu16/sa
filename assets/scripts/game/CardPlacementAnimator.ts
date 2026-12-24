@@ -91,10 +91,11 @@ export class CardPlacementAnimator extends Component {
     }
 
     /**
-     * Exact flip curve from user's CardFlipAnimation:
-     * - First half (0.21s, sineIn): scaleX -> 0.025 (edge-on), scaleY -> 0.92 (perspective tuck)
-     * - Midpoint swap: back <-> front while edge-on
-     * - Second half (0.21s, sineOut): scale -> (1, 1, 1) as card slides into waste fan
+     * Exact StockDealAnimation spec:
+     * - Movement (0.24s, cubicOut) and horizontal flip (0.11s sineIn -> swap -> 0.11s sineOut)
+     *   run SIMULTANEOUSLY while the stock pile stays stationary underneath!
+     * - Finishing settle: 1.025 (0.06s sineOut) -> 1.0 (0.08s sineInOut)
+     * - Fires done() AFTER settle completes (so stock count updates & drag unlocks after reveal).
      */
     public drawFlipToWaste(
         card: Node,
@@ -105,51 +106,63 @@ export class CardPlacementAnimator extends Component {
         onMidFlip: () => void,
         done?: () => void
     ): void {
-        const duration = 0.42;
-        const half = duration * 0.5;
-        const midX = (startX + targetX) * 0.5;
+        const dealDuration = 0.24;
+        const flipHalf = 0.11;
 
         Tween.stopAllByTarget(card);
         card.setPosition(startX, startY, 8);
         card.setScale(1, 1, 1);
 
+        // Track both parallel animations cleanly
+        let moveDone = false;
+        let flipDone = false;
+        const checkSettle = () => {
+            if (!moveDone || !flipDone) return;
+            tween(card)
+                .to(0.06, { scale: new Vec3(1.025, 1.025, 1) }, { easing: 'sineOut' })
+                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
+                .call(() => done?.())
+                .start();
+        };
+
+        // 1. Move stock -> draw position simultaneously (0.24s, cubicOut)
         tween(card)
-            .to(
-                half,
-                {
-                    position: new Vec3(midX, startY, 8),
-                    scale: new Vec3(0.025, 0.92, 1),
-                },
-                { easing: 'sineIn' }
-            )
+            .to(dealDuration, { position: new Vec3(targetX, targetY, 8) }, { easing: 'cubicOut' })
+            .call(() => {
+                moveDone = true;
+                checkSettle();
+            })
+            .start();
+
+        // 2. Flip horizontally simultaneously (0.11s sineIn -> swap -> 0.11s sineOut)
+        tween(card)
+            .to(flipHalf, { scale: new Vec3(0.035, 1, 1) }, { easing: 'sineIn' })
             .call(() => onMidFlip())
-            .to(
-                half,
-                {
-                    position: new Vec3(targetX, targetY, 8),
-                    scale: new Vec3(1, 1, 1),
-                },
-                { easing: 'sineOut' }
-            )
-            .call(() => done?.())
+            .to(flipHalf, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+            .call(() => {
+                flipDone = true;
+                checkSettle();
+            })
             .start();
     }
 
-    /** Smoothly slides an existing waste card to its right strip slot as a new card flips in on the left. */
+    /** Smoothly glides an existing waste card from its old X to its new right strip slot. */
     public slideWasteCard(card: Node, targetX: number, targetY: number): void {
         Tween.stopAllByTarget(card);
         tween(card)
-            .to(0.22, { position: new Vec3(targetX, targetY, 0), scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+            .to(0.28, { position: new Vec3(targetX, targetY, 0), scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' })
             .start();
     }
 
     public flipReveal(card: Node, onMidFlip: () => void, done?: () => void): void {
-        const half = 0.42 * 0.5;
+        const half = 0.24 * 0.5;
         Tween.stopAllByTarget(card);
         tween(card)
-            .to(half, { scale: new Vec3(0.025, 0.92, 1) }, { easing: 'sineIn' })
+            .to(half, { scale: new Vec3(0.035, 1, 1) }, { easing: 'sineIn' })
             .call(() => onMidFlip())
             .to(half, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+            .to(0.07, { scale: new Vec3(1.035, 1.015, 1) }, { easing: 'sineOut' })
+            .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
             .call(() => done?.())
             .start();
     }
