@@ -1,0 +1,853 @@
+import { _decorator, Color, Component, Graphics, Label, Layers, Node, tween, UITransform, Vec3 } from 'cc';
+import { AssociationEngine } from './AssociationEngine';
+import { Card } from './Card';
+import { CardPlacementAnimator } from './CardPlacementAnimator';
+import { CategoryManager } from './CategoryManager';
+import { ColumnManager } from './ColumnManager';
+import { DeckManager } from './DeckManager';
+import { DragDropController } from './DragDropController';
+import { DrawPileManager } from './DrawPileManager';
+import { CardData, GameSnapshot, LayoutConfig, LevelJson } from './GameTypes';
+import { GameUIManager } from './GameUIManager';
+import { HintManager } from './HintManager';
+import { LevelLoader } from './LevelLoader';
+import { MoveValidator } from './MoveValidator';
+import { SoundManager } from './SoundManager';
+import { TutorialManager } from './TutorialManager';
+import { UndoManager } from './UndoManager';
+
+const { ccclass } = _decorator;
+
+/**
+ * Core gameplay coordinator:
+ * - Builds responsive 4 category diamond slots, 4 tableau columns, and upper-right draw/waste pile.
+ * - Connects drag-and-drop, tap-to-auto-move, undo, hint, category completion animations, and win callback.
+ */
+@ccclass('BoardManager')
+export class BoardManager extends Component {
+    public onLevelWon: ((levelNumber: number) => void) | null = null;
+
+    private deck = new DeckManager();
+    private association = new AssociationEngine();
+    private columns = new ColumnManager();
+    private categories = new CategoryManager();
+    private drawPile = new DrawPileManager();
+    private undoManager = new UndoManager();
+    private validator!: MoveValidator;
+    private hintManager!: HintManager;
+    private dragDrop!: DragDropController;
+    private uiManager!: GameUIManager;
+    private tutorial!: TutorialManager;
+    private animator!: CardPlacementAnimator;
+
+    private cardNodes: Map<string, Node> = new Map();
+    private cardComps: Map<string, Card> = new Map();
+    private categorySlotNodes: Node[] = [];
+    private tableauSlotNodes: Node[] = [];
+    private drawPileNode: Node | null = null;
+    private drawCountLabel: Label | null = null;
+
+    private boardLayer!: Node;
+    private cardLayer!: Node;
+    private overlayLayer!: Node;
+    private drawCountBadgeNode: Node | null = null;
+
+    private currentLevelNumber = 1;
+    private moves = 0;
+    private isBusy = false;
+    private hintedCardIds: string[] = [];
+
+    // Impressive, bold portrait card proportions matching the 1440 x 3200 design canvas
+    private readonly layout: LayoutConfig = {
+        designWidth: 1440,
+        designHeight: 3200,
+        cardWidth: 312,
+        cardHeight: 424,
+        columnGap: 30,
+        tableauOverlapDown: 44,
+        tableauOverlapUp: 86,
+        categoryRowY: 260,
+        tableauTopY: -270,
+        drawPileX: 513,
+        drawPileY: 820,
+        wastePileX: 171,
+        wastePileY: 820,
+        hudY: 1280,
+        bottomBarY: -1210,
+    };
+
+    public initialize(uiManager: GameUIManager, tutorial: TutorialManager): void {
+        this.uiManager = uiManager;
+        this.tutorial = tutorial;
+        this.animator = this.getComponent(CardPlacementAnimator) ?? this.addComponent(CardPlacementAnimator);
+
+        this.validator = new MoveValidator(
+            this.association,
+            this.categories,
+            this.columns,
+            (id) => this.deck.getCard(id)
+        );
+        this.hintManager = new HintManager(
+            this.columns,
+            this.categories,
+            this.drawPile,
+            this.validator,
+            (id) => this.deck.getCard(id)
+        );
+
+        this.boardLayer = new Node('BoardLayer');
+        this.boardLayer.layer = Layers.Enum.UI_2D;
+        this.boardLayer.addComponent(UITransform).setContentSize(this.layout.designWidth, this.layout.designHeight);
+        this.node.addChild(this.boardLayer);
+
+        this.cardLayer = new Node('CardLayer');
+        this.cardLayer.layer = Layers.Enum.UI_2D;
+        this.cardLayer.addComponent(UITransform).setContentSize(this.layout.designWidth, this.layout.designHeight);
+        this.node.addChild(this.cardLayer);
+
+        this.overlayLayer = new Node('OverlayLayer');
+        this.overlayLayer.layer = Layers.Enum.UI_2D;
+        this.overlayLayer.addComponent(UITransform).setContentSize(this.layout.designWidth, this.layout.designHeight);
+        this.node.addChild(this.overlayLayer);
+
+        this.dragDrop = new DragDropController(
+            this.cardLayer,
+            (id) => this.cardNodes.get(id),
+            {
+                canDragCard: (card) => this.getMovableStackForCard(card),
+                onCardTapped: (card, stackIds) => this.handleCardTap(card, stackIds),
+                onStackDropped: (card, stackIds, worldPos) => this.handleStackDrop(card, stackIds, worldPos),
+                onDrawCardTapped: () => this.onDrawPileTapped(),
+            },
+            this.animator
+        );
+
+        this.buildStaticSlots();
+    }
+
+    public startLevel(level: LevelJson): void {
+        const levelNum = LevelLoader.getLevelNumber(level);
+        this.currentLevelNumber = levelNum;
+        this.moves = 0;
+        this.isBusy = false;
+        this.clearHints();
+        this.undoManager.clear();
+
+        // Clear existing card nodes
+        this.cardLayer.removeAllChildren();
+        this.cardNodes.clear();
+        this.cardComps.clear();
+
+        const { categoryCards, wordCards, categories } = LevelLoader.buildCardsForLevel(level);
+        this.association.initialize(categories);
+        this.categories.reset();
+
+        const allCards = [...categoryCards, ...wordCards];
+        this.deck.registerCards(allCards);
+
+        // Deterministic fair deal across 4 tableau columns + draw pile
+        const shuffledCats = this.deck.shuffleSeeded(categoryCards, levelNum * 17 + 3);
+        const shuffledWords = this.deck.shuffleSeeded(wordCards, levelNum * 31 + 7);
+
+        const cols: string[][] = [[], [], [], []];
+        const drawIds: string[] = [];
+
+        // Place first 2 category cards face-up in tableau cols 0 & 1 so player can start immediately
+        const initialCatsOnBoard = Math.min(2, shuffledCats.length);
+        const remainingCats = shuffledCats.slice(initialCatsOnBoard);
+        const pool = [...remainingCats, ...shuffledWords];
+
+        // Fill each column with 2 face-down cards + 1 face-up card (matching reference look!)
+        const dealtPool = this.deck.shuffleSeeded(pool, levelNum * 53 + 11);
+        for (let c = 0; c < 4; c++) {
+            const downCount = c < 3 ? 2 : 1;
+            for (let d = 0; d < downCount; d++) {
+                const next = dealtPool.pop();
+                if (next) {
+                    next.faceUp = false;
+                    cols[c].push(next.id);
+                }
+            }
+            if (c < initialCatsOnBoard) {
+                const catCard = shuffledCats[c];
+                catCard.faceUp = true;
+                cols[c].push(catCard.id);
+            } else {
+                const top = dealtPool.pop();
+                if (top) {
+                    top.faceUp = true;
+                    cols[c].push(top.id);
+                }
+            }
+        }
+
+        // Remaining cards go into draw pile
+        while (dealtPool.length > 0) {
+            const card = dealtPool.pop()!;
+            card.faceUp = false;
+            drawIds.push(card.id);
+        }
+
+        this.columns.reset(cols);
+        this.drawPile.reset(drawIds, []);
+
+        // Create card visual nodes
+        for (const cardData of allCards) {
+            const n = new Node(`Card_${cardData.id}`);
+            n.layer = Layers.Enum.UI_2D;
+            const comp = n.addComponent(Card);
+            comp.init(cardData, this.layout.cardWidth, this.layout.cardHeight);
+            this.cardLayer.addChild(n);
+            this.cardNodes.set(cardData.id, n);
+            this.cardComps.set(cardData.id, comp);
+            this.dragDrop.bindCardNode(n, comp);
+        }
+
+        this.refreshAllVisuals();
+        this.updateHUD();
+
+        // Keep Level 1 clean with no overlapping tutorial sentence above the draw pile.
+        this.tutorial.hide();
+    }
+
+    public triggerUndo(): void {
+        if (this.isBusy) return;
+        const snap = this.undoManager.popSnapshot();
+        if (!snap) {
+            this.uiManager.showToast('Nothing to undo');
+            return;
+        }
+        this.clearHints();
+        this.restoreSnapshot(snap);
+        this.refreshAllVisuals();
+        this.updateHUD();
+        SoundManager.playUndo();
+        this.uiManager.showToast('Move undone', 0.9);
+    }
+
+    public triggerHint(): void {
+        if (this.isBusy) return;
+        this.clearHints();
+        const hint = this.hintManager.findBestHint();
+        if (!hint) {
+            this.uiManager.showToast('No moves available');
+            return;
+        }
+        this.uiManager.showToast(hint.reason, 2.2);
+
+        if (hint.fromZone === 'draw' && this.drawPileNode) {
+            this.tutorial.pulseNode(this.drawPileNode);
+            return;
+        }
+
+        for (const id of hint.stackIds) {
+            const comp = this.cardComps.get(id);
+            const node = this.cardNodes.get(id);
+            if (comp) {
+                comp.setHinted(true);
+                this.hintedCardIds.push(id);
+            }
+            if (node) {
+                this.tutorial.pulseNode(node);
+            }
+        }
+    }
+
+    private clearHints(): void {
+        for (const id of this.hintedCardIds) {
+            this.cardComps.get(id)?.setHinted(false);
+        }
+        this.hintedCardIds = [];
+    }
+
+    private getColumnX(colIndex: number): number {
+        const totalW = this.layout.cardWidth * 4 + this.layout.columnGap * 3;
+        return -totalW * 0.5 + this.layout.cardWidth * 0.5 + colIndex * (this.layout.cardWidth + this.layout.columnGap);
+    }
+
+    private buildStaticSlots(): void {
+        this.categorySlotNodes = [];
+        this.tableauSlotNodes = [];
+
+        for (let i = 0; i < 4; i++) {
+            const x = this.getColumnX(i);
+
+            // Empty diamond category slot
+            const catSlot = this.createSlotNode(`CategorySlot_${i}`, x, this.layout.categoryRowY, true);
+            this.boardLayer.addChild(catSlot);
+            this.categorySlotNodes.push(catSlot);
+
+            // Empty tableau slot
+            const tabSlot = this.createSlotNode(`TableauSlot_${i}`, x, this.layout.tableauTopY, false);
+            this.boardLayer.addChild(tabSlot);
+            this.tableauSlotNodes.push(tabSlot);
+        }
+
+        // Draw pile slot (upper right)
+        const dp = new Node('DrawPile');
+        dp.layer = Layers.Enum.UI_2D;
+        dp.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+        dp.addComponent(UITransform).setContentSize(this.layout.cardWidth, this.layout.cardHeight);
+        const g = dp.addComponent(Graphics);
+        g.fillColor = new Color(36, 105, 176, 255);
+        g.strokeColor = new Color(110, 184, 244, 255);
+        g.lineWidth = 6;
+        g.roundRect(-this.layout.cardWidth / 2, -this.layout.cardHeight / 2, this.layout.cardWidth, this.layout.cardHeight, 28);
+        g.fill();
+        g.stroke();
+
+        // Recycle arrow glyph
+        const arrowNode = new Node('RecycleIcon');
+        arrowNode.layer = Layers.Enum.UI_2D;
+        arrowNode.addComponent(UITransform).setContentSize(120, 120);
+        const arrowLbl = arrowNode.addComponent(Label);
+        arrowLbl.string = '↻';
+        arrowLbl.fontSize = 84;
+        arrowLbl.color = new Color(145, 212, 255, 255);
+        arrowLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        arrowLbl.verticalAlign = Label.VerticalAlign.CENTER;
+        dp.addChild(arrowNode);
+
+        // Count badge placed on overlayLayer so it ALWAYS stays visible on top of the orange Draw Pile card
+        const badgeNode = new Node('DrawCountBadge');
+        badgeNode.layer = Layers.Enum.UI_2D;
+        badgeNode.setPosition(
+            this.layout.drawPileX - this.layout.cardWidth * 0.5 + 42,
+            this.layout.drawPileY - this.layout.cardHeight * 0.5 + 46,
+            15
+        );
+        badgeNode.addComponent(UITransform).setContentSize(82, 72);
+        const bg = badgeNode.addComponent(Graphics);
+        bg.fillColor = new Color(255, 248, 233, 255);
+        bg.strokeColor = new Color(216, 180, 120, 255);
+        bg.lineWidth = 4;
+        bg.roundRect(-41, -36, 82, 72, 22);
+        bg.fill();
+        bg.stroke();
+        const cntLblNode = new Node('CountLabel');
+        cntLblNode.layer = Layers.Enum.UI_2D;
+        cntLblNode.addComponent(UITransform).setContentSize(76, 64);
+        this.drawCountLabel = cntLblNode.addComponent(Label);
+        this.drawCountLabel.fontSize = 40;
+        this.drawCountLabel.isBold = true;
+        this.drawCountLabel.color = new Color(128, 92, 60, 255);
+        this.drawCountLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
+        this.drawCountLabel.verticalAlign = Label.VerticalAlign.CENTER;
+        badgeNode.addChild(cntLblNode);
+        badgeNode.on(Node.EventType.TOUCH_END, () => this.onDrawPileTapped());
+        this.overlayLayer.addChild(badgeNode);
+        this.drawCountBadgeNode = badgeNode;
+
+        dp.on(Node.EventType.TOUCH_END, () => this.onDrawPileTapped());
+        this.boardLayer.addChild(dp);
+        this.drawPileNode = dp;
+    }
+
+    private createSlotNode(name: string, x: number, y: number, withDiamond: boolean): Node {
+        const n = new Node(name);
+        n.layer = Layers.Enum.UI_2D;
+        n.setPosition(x, y, 0);
+        const w = this.layout.cardWidth;
+        const h = this.layout.cardHeight;
+        n.addComponent(UITransform).setContentSize(w, h);
+        const g = n.addComponent(Graphics);
+        g.fillColor = new Color(36, 105, 176, 255);
+        g.strokeColor = new Color(75, 145, 208, 255);
+        g.lineWidth = 6;
+        g.roundRect(-w / 2, -h / 2, w, h, 28);
+        g.fill();
+        g.stroke();
+
+        if (withDiamond) {
+            const ds = 68;
+            g.fillColor = new Color(101, 184, 244, 255);
+            g.moveTo(0, ds);
+            g.lineTo(ds * 0.85, 0);
+            g.lineTo(0, -ds);
+            g.lineTo(-ds * 0.85, 0);
+            g.close();
+            g.fill();
+        }
+        return n;
+    }
+
+    private getMovableStackForCard(card: Card): string[] | null {
+        if (this.isBusy || !card.data.faceUp) {
+            return null;
+        }
+        if (card.zone === 'tableau') {
+            const stack = this.columns.getStackFromCard(card.zoneIndex, card.data.id);
+            const datas = stack.map((id) => this.deck.getCard(id)).filter((d): d is CardData => !!d);
+            return this.association.isMovableStack(datas) ? stack : null;
+        }
+        if (card.zone === 'waste' && this.drawPile.getTopWasteCardId() === card.data.id) {
+            return [card.data.id];
+        }
+        return null;
+    }
+
+    private onDrawPileTapped(): void {
+        if (this.isBusy) return;
+        this.clearHints();
+        this.tutorial.hide();
+
+        const before = this.captureSnapshot();
+        const res = this.drawPile.drawTop();
+        if (res.action === 'empty') {
+            this.uiManager.showToast('No cards left in draw pile');
+            return;
+        }
+        this.undoManager.pushSnapshot(before);
+        this.moves++;
+
+        if (res.action === 'draw' && res.cardId) {
+            SoundManager.playCardDraw();
+            const card = this.deck.getCard(res.cardId);
+            if (card) card.faceUp = true;
+            this.refreshAllVisuals();
+            const drawnNode = this.cardNodes.get(res.cardId);
+            if (drawnNode) {
+                drawnNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, 5);
+                this.animator.drawPop(drawnNode, this.layout.wastePileX, this.layout.wastePileY);
+            }
+            this.updateHUD();
+            return;
+        } else if (res.action === 'recycle') {
+            SoundManager.playUndo();
+            for (const id of this.drawPile.getDrawPile()) {
+                const c = this.deck.getCard(id);
+                if (c) c.faceUp = false;
+            }
+            this.uiManager.showToast('Draw pile recycled', 1.1);
+        }
+
+        this.refreshAllVisuals();
+        this.updateHUD();
+    }
+
+    private handleCardTap(card: Card, stackIds: string[]): void {
+        if (this.isBusy) return;
+        this.clearHints();
+
+        // 1. Gold diamond category card -> auto-place in first empty category slot
+        if (card.data.type === 'category' && stackIds.length === 1) {
+            const emptyIdx = this.categories.findEmptySlotIndex();
+            if (emptyIdx >= 0) {
+                this.executeMoveToCategory(card, stackIds, emptyIdx);
+                return;
+            }
+            this.shakeCard(card.node);
+            this.uiManager.showToast('No empty diamond slot available');
+            return;
+        }
+
+        // 2. Word card OR matching same-category stack -> auto-place all into matching active category slot
+        if (card.data.type === 'word' && stackIds.length >= 1) {
+            const activeSlot = this.categories.findActiveSlotForCategory(card.data.categoryId);
+            if (activeSlot >= 0 && this.validator.canPlaceOnCategorySlot(stackIds, activeSlot).valid) {
+                this.executeMoveToCategory(card, stackIds, activeSlot);
+                return;
+            }
+        }
+
+        // 3. Otherwise try stacking onto matching tableau column
+        const srcCol = card.zone === 'tableau' ? card.zoneIndex : undefined;
+        for (let col = 0; col < 4; col++) {
+            if (col === srcCol) continue;
+            if (!this.columns.isEmpty(col) && this.validator.canPlaceOnTableauColumn(stackIds, col, srcCol).valid) {
+                this.executeMoveToTableau(card, stackIds, col);
+                return;
+            }
+        }
+
+        // 4. Or empty tableau column (only when moving from waste or revealing another card underneath)
+        if (srcCol === undefined || this.columns.getColumn(srcCol).length > stackIds.length) {
+            for (let col = 0; col < 4; col++) {
+                if (this.columns.isEmpty(col) && this.validator.canPlaceOnTableauColumn(stackIds, col, srcCol).valid) {
+                    this.executeMoveToTableau(card, stackIds, col);
+                    return;
+                }
+            }
+        }
+
+        this.shakeCard(card.node);
+        this.uiManager.showToast('No matching slot yet — try Hint or Draw Pile', 1.2);
+    }
+
+    private handleStackDrop(card: Card, stackIds: string[], worldPos: Vec3): boolean {
+        this.clearHints();
+        const ut = this.cardLayer.getComponent(UITransform);
+        const localPos = ut ? ut.convertToNodeSpaceAR(worldPos) : worldPos;
+
+        // Check category slots first
+        for (let i = 0; i < this.categorySlotNodes.length; i++) {
+            const slotPos = this.categorySlotNodes[i].position;
+            if (Math.hypot(localPos.x - slotPos.x, localPos.y - slotPos.y) < this.layout.cardWidth * 0.65) {
+                const res = this.validator.canPlaceOnCategorySlot(stackIds, i);
+                if (res.valid) {
+                    this.executeMoveToCategory(card, stackIds, i);
+                    return true;
+                }
+                this.uiManager.showToast(res.reason ?? 'Invalid move');
+                return false;
+            }
+        }
+
+        // Check tableau columns
+        const srcCol = card.zone === 'tableau' ? card.zoneIndex : undefined;
+        for (let c = 0; c < this.tableauSlotNodes.length; c++) {
+            const colX = this.getColumnX(c);
+            if (Math.abs(localPos.x - colX) < this.layout.cardWidth * 0.6 && localPos.y < this.layout.categoryRowY - 140) {
+                const res = this.validator.canPlaceOnTableauColumn(stackIds, c, srcCol);
+                if (res.valid) {
+                    this.executeMoveToTableau(card, stackIds, c);
+                    return true;
+                }
+                if (c !== srcCol) {
+                    this.uiManager.showToast(res.reason ?? 'Cannot stack here');
+                }
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private executeMoveToCategory(card: Card, stackIds: string[], slotIndex: number): void {
+        this.undoManager.pushSnapshot(this.captureSnapshot());
+        this.moves++;
+        this.tutorial.hide();
+
+        if (card.zone === 'tableau') {
+            this.columns.removeStack(card.zoneIndex, stackIds);
+            const revealed = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
+            if (revealed) {
+                const revNode = this.cardNodes.get(revealed.id);
+                const revComp = this.cardComps.get(revealed.id);
+                if (revNode && revComp) {
+                    revealed.faceUp = false;
+                    this.animator.flipReveal(revNode, () => {
+                        revealed.faceUp = true;
+                        revComp.refreshVisual();
+                    });
+                }
+            }
+        } else if (card.zone === 'waste') {
+            this.drawPile.removeTopWaste(card.data.id);
+        }
+
+        let completedSlot = false;
+        const slotNode = this.categorySlotNodes[slotIndex];
+        const cardNode = card.node;
+
+        const commit = () => {
+            if (card.data.type === 'category') {
+                const req = this.association.getRequiredCount(card.data.categoryId);
+                this.categories.activateCategory(slotIndex, card.data.categoryId, card.data.categoryName, req);
+                SoundManager.playCategoryMatch(0.25);
+                this.uiManager.showToast(`${card.data.categoryName} activated!`, 1.2);
+            } else {
+                for (const id of stackIds) {
+                    if (this.categories.addWordToSlot(slotIndex, id)) {
+                        completedSlot = true;
+                    }
+                }
+                const slotState = this.categories.getSlot(slotIndex);
+                const ratio = slotState && slotState.targetCount > 0
+                    ? slotState.collectedCardIds.length / slotState.targetCount
+                    : 0.5;
+                if (completedSlot) {
+                    SoundManager.playCategoryComplete();
+                } else {
+                    SoundManager.playCategoryMatch(ratio);
+                }
+            }
+
+            this.refreshAllVisuals();
+            this.updateHUD();
+            if (slotNode) {
+                this.animator.categoryPulse(slotNode);
+            }
+            const activeCatId = this.categories.getSlot(slotIndex)?.categoryId;
+            if (activeCatId) {
+                const catNode = this.cardNodes.get(`lv${this.currentLevelNumber}_cat_${activeCatId}`);
+                if (catNode) this.animator.categoryPulse(catNode);
+            }
+
+            if (completedSlot) {
+                this.handleCategoryCompleted(slotIndex);
+            }
+        };
+
+        if (slotNode && cardNode) {
+            this.isBusy = true;
+            cardNode.setSiblingIndex(this.cardLayer.children.length - 1);
+            this.animator.place(cardNode, slotNode.position.x, slotNode.position.y, () => {
+                this.isBusy = false;
+                commit();
+            });
+        } else {
+            commit();
+        }
+    }
+
+    private executeMoveToTableau(card: Card, stackIds: string[], targetCol: number): void {
+        this.undoManager.pushSnapshot(this.captureSnapshot());
+        this.moves++;
+        this.tutorial.hide();
+
+        if (card.zone === 'tableau') {
+            this.columns.removeStack(card.zoneIndex, stackIds);
+            const revealed = this.columns.revealTopIfNeeded(card.zoneIndex, (id) => this.deck.getCard(id));
+            if (revealed) {
+                const revNode = this.cardNodes.get(revealed.id);
+                const revComp = this.cardComps.get(revealed.id);
+                if (revNode && revComp) {
+                    revealed.faceUp = false;
+                    this.animator.flipReveal(revNode, () => {
+                        revealed.faceUp = true;
+                        revComp.refreshVisual();
+                    });
+                }
+            }
+        } else if (card.zone === 'waste') {
+            this.drawPile.removeTopWaste(card.data.id);
+        }
+
+        this.columns.pushStack(targetCol, stackIds);
+        SoundManager.playCardPlace();
+        this.refreshAllVisuals();
+        this.updateHUD();
+
+        // Subtle snap pulse on placed cards
+        for (const id of stackIds) {
+            const n = this.cardNodes.get(id);
+            if (n) this.animator.categoryPulse(n);
+        }
+    }
+
+    private handleCategoryCompleted(slotIndex: number): void {
+        const slot = this.categories.getSlot(slotIndex);
+        if (!slot) return;
+        const slotNode = this.categorySlotNodes[slotIndex];
+        this.uiManager.showToast(`${slot.categoryName} completed!`, 1.6);
+
+        tween(slotNode)
+            .to(0.14, { scale: new Vec3(1.12, 1.12, 1) })
+            .to(0.16, { scale: new Vec3(1, 1, 1) })
+            .start();
+
+        const totalCats = this.association.getTotalCategoryCount();
+        const doneCats = this.categories.getCompletedCount();
+        const catCardId = `lv${this.currentLevelNumber}_cat_${slot.categoryId}`;
+        const catCardNode = this.cardNodes.get(catCardId);
+
+        const afterDisappear = () => {
+            this.categories.clearSlot(slotIndex);
+            this.refreshAllVisuals();
+            this.updateHUD();
+
+            if (doneCats >= totalCats) {
+                this.isBusy = true;
+                this.scheduleOnce(() => {
+                    this.onLevelWon?.(this.currentLevelNumber);
+                }, 0.25);
+            } else {
+                this.isBusy = false;
+            }
+        };
+
+        this.isBusy = true;
+        if (catCardNode && catCardNode.active) {
+            catCardNode.setSiblingIndex(this.cardLayer.children.length - 1);
+            this.animator.goldCompleteAndDisappear(
+                catCardNode,
+                this.layout.cardWidth,
+                this.layout.cardHeight,
+                afterDisappear
+            );
+        } else {
+            this.scheduleOnce(afterDisappear, 0.45);
+        }
+    }
+
+    /**
+     * Debug button helper: instantly completes the current level and smoothly transitions to the Outro screen.
+     */
+    public debugFinishLevel(): void {
+        if (this.isBusy) return;
+        this.isBusy = true;
+        this.clearHints();
+        this.tutorial.hide();
+        SoundManager.playCategoryComplete();
+        this.uiManager.showToast(`Level ${this.currentLevelNumber} cleared!`, 0.8);
+
+        const activeSlots = this.categories.getSlots();
+        let animatedAny = false;
+        for (let i = 0; i < activeSlots.length; i++) {
+            const s = activeSlots[i];
+            if (!s.categoryId) continue;
+            const node = this.cardNodes.get(`lv${this.currentLevelNumber}_cat_${s.categoryId}`);
+            if (node && node.active) {
+                animatedAny = true;
+                this.animator.goldCompleteAndDisappear(node, this.layout.cardWidth, this.layout.cardHeight);
+            }
+        }
+
+        this.scheduleOnce(() => {
+            this.onLevelWon?.(this.currentLevelNumber);
+        }, animatedAny ? 0.65 : 0.25);
+    }
+
+    private shakeCard(node: Node): void {
+        SoundManager.playInvalid();
+        this.animator.invalid(node, node.position.x, node.position.y);
+    }
+
+    private refreshAllVisuals(): void {
+        // Hide all cards first, then position active cards in z-order
+        this.cardNodes.forEach((n) => {
+            n.active = false;
+        });
+
+        let sib = 0;
+
+        // 1. Category slots
+        const slots = this.categories.getSlots();
+        for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i];
+            if (!slot.categoryId) continue;
+            const catCardId = `lv${this.currentLevelNumber}_cat_${slot.categoryId}`;
+            const node = this.cardNodes.get(catCardId);
+            const comp = this.cardComps.get(catCardId);
+            if (!node || !comp) continue;
+
+            node.active = true;
+            comp.zone = 'category';
+            comp.zoneIndex = i;
+            comp.data.faceUp = true;
+
+            const latestWordId = slot.collectedCardIds[slot.collectedCardIds.length - 1];
+            const latestWordData = latestWordId ? this.deck.getCard(latestWordId) : null;
+            const origWord = comp.data.word;
+            if (latestWordData) {
+                comp.data.word = latestWordData.word;
+            }
+            comp.refreshVisual(this.categories.getProgressText(i), slot.categoryName);
+            comp.data.word = origWord;
+
+            node.setPosition(this.categorySlotNodes[i].position.x, this.categorySlotNodes[i].position.y, 0);
+            node.setSiblingIndex(sib++);
+        }
+
+        // 2. Tableau columns
+        for (let c = 0; c < 4; c++) {
+            const col = this.columns.getColumn(c);
+            const x = this.getColumnX(c);
+            let y = this.layout.tableauTopY;
+
+            for (let i = 0; i < col.length; i++) {
+                const id = col[i];
+                const node = this.cardNodes.get(id);
+                const comp = this.cardComps.get(id);
+                if (!node || !comp) continue;
+
+                node.active = true;
+                comp.zone = 'tableau';
+                comp.zoneIndex = c;
+                comp.refreshVisual();
+                node.setPosition(x, y, 0);
+                node.setSiblingIndex(sib++);
+
+                y -= comp.data.faceUp ? this.layout.tableauOverlapUp : this.layout.tableauOverlapDown;
+            }
+        }
+
+        // 3. Draw pile (show top face-down back + count badge)
+        const drawIds = this.drawPile.getDrawPile();
+        if (this.drawCountLabel) {
+            this.drawCountLabel.string = String(drawIds.length);
+        }
+        if (drawIds.length > 0) {
+            const topDrawId = drawIds[drawIds.length - 1];
+            const node = this.cardNodes.get(topDrawId);
+            const comp = this.cardComps.get(topDrawId);
+            if (node && comp) {
+                node.active = true;
+                comp.zone = 'draw';
+                comp.zoneIndex = 0;
+                comp.data.faceUp = false;
+                comp.refreshVisual();
+                node.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+                node.setSiblingIndex(sib++);
+            }
+        }
+        if (this.drawCountBadgeNode) {
+            this.drawCountBadgeNode.active = true;
+            this.drawCountBadgeNode.setSiblingIndex(this.overlayLayer.children.length - 1);
+        }
+
+        // 4. Waste pile: render up to top 3 revealed cards stacked neatly so the card underneath
+        //    (e.g. Cat under Peony) is ALWAYS visible when dragging the top waste card!
+        const wasteIds = this.drawPile.getWastePile();
+        const visibleWasteCount = Math.min(3, wasteIds.length);
+        const startIdx = wasteIds.length - visibleWasteCount;
+        for (let i = startIdx; i < wasteIds.length; i++) {
+            const wId = wasteIds[i];
+            const node = this.cardNodes.get(wId);
+            const comp = this.cardComps.get(wId);
+            if (!node || !comp) continue;
+
+            const depthFromTop = wasteIds.length - 1 - i; // 0 = top, 1 = underneath, 2 = deeper
+            node.active = true;
+            comp.zone = 'waste';
+            comp.zoneIndex = 0;
+            comp.data.faceUp = true;
+            comp.refreshVisual();
+            node.setPosition(
+                this.layout.wastePileX - depthFromTop * 26,
+                this.layout.wastePileY,
+                0
+            );
+            node.setSiblingIndex(sib++);
+        }
+    }
+
+    private updateHUD(): void {
+        this.uiManager.setLevel(this.currentLevelNumber);
+        this.uiManager.setMoves(this.moves);
+        this.uiManager.setUndoCount(this.undoManager.getCount());
+        this.uiManager.setProgress(
+            this.categories.getCompletedCount(),
+            this.association.getTotalCategoryCount()
+        );
+    }
+
+    private captureSnapshot(): GameSnapshot {
+        const faceUpMap: Record<string, boolean> = {};
+        for (const c of this.deck.getAllCards()) {
+            faceUpMap[c.id] = c.faceUp;
+        }
+        return {
+            columns: this.columns.getColumns(),
+            categorySlots: this.categories.getSlots(),
+            drawPile: this.drawPile.getDrawPile(),
+            wastePile: this.drawPile.getWastePile(),
+            faceUpMap,
+            completedCategoryIds: this.categories.getCompletedCategoryIds(),
+            moves: this.moves,
+        };
+    }
+
+    private restoreSnapshot(s: GameSnapshot): void {
+        this.columns.reset(s.columns);
+        this.categories.restore(s.categorySlots, s.completedCategoryIds);
+        this.drawPile.reset(s.drawPile, s.wastePile);
+        for (const c of this.deck.getAllCards()) {
+            if (s.faceUpMap[c.id] !== undefined) {
+                c.faceUp = s.faceUpMap[c.id];
+            }
+        }
+        this.moves = s.moves;
+    }
+}

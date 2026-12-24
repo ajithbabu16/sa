@@ -1,0 +1,104 @@
+import { _decorator, Component, error, Layers, Node, UITransform } from 'cc';
+import { BoardManager } from './BoardManager';
+import { GameUIManager } from './GameUIManager';
+import { Level1Builder } from './Level1Builder';
+import { LevelCompleteUI } from './LevelCompleteUI';
+import { SaveManager } from './SaveManager';
+import { TutorialManager } from './TutorialManager';
+
+const { ccclass, property } = _decorator;
+
+/**
+ * Main entry point attached to GameScene Canvas.
+ * Manages Levels 1–30 progression, smooth puzzle-to-outro fade transition (LevelCompleteUI),
+ * Debug Finish button, and Level 30 "Coming Soon..." finale screen.
+ */
+@ccclass('GameController')
+export class GameController extends Component {
+    @property({ tooltip: 'Override starting level (0 = resume saved level, starting at 1).' })
+    public startLevelOverride: number = 0;
+
+    private puzzleRoot!: Node;
+    private uiManager!: GameUIManager;
+    private boardManager!: BoardManager;
+    private tutorial!: TutorialManager;
+    private victoryUI!: LevelCompleteUI;
+    private builder = new Level1Builder();
+    private currentLevel = 1;
+    private totalLevels = 30;
+
+    protected start(): void {
+        this.node.layer = Layers.Enum.UI_2D;
+        this.bootstrap();
+    }
+
+    private async bootstrap(): Promise<void> {
+        try {
+            // Wrap gameplay UI & board inside puzzleRoot so the entire puzzle smoothly fades into Outro
+            const puzzleRoot = new Node('PuzzleRoot');
+            puzzleRoot.layer = Layers.Enum.UI_2D;
+            puzzleRoot.addComponent(UITransform).setContentSize(1440, 3200);
+            this.node.addChild(puzzleRoot);
+            this.puzzleRoot = puzzleRoot;
+
+            this.uiManager = puzzleRoot.addComponent(GameUIManager);
+            this.boardManager = puzzleRoot.addComponent(BoardManager);
+            this.tutorial = puzzleRoot.addComponent(TutorialManager);
+
+            // Dedicated child node on Canvas for Victory / Coming Soon overlay (always drawn above PuzzleRoot)
+            const victoryNode = new Node('VictoryOverlay');
+            victoryNode.layer = Layers.Enum.UI_2D;
+            this.node.addChild(victoryNode);
+            this.victoryUI = victoryNode.addComponent(LevelCompleteUI);
+            this.victoryUI.puzzleRoot = puzzleRoot;
+            this.victoryUI.autoBuildOnStart = false;
+            this.victoryUI.hide();
+
+            const data = await this.builder.init(puzzleRoot, this.uiManager, this.boardManager, this.tutorial);
+            this.totalLevels = data.levels.length;
+            this.victoryUI.totalLevels = this.totalLevels;
+
+            victoryNode.setSiblingIndex(this.node.children.length - 1);
+
+            this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
+            this.uiManager.onDebugFinishClicked = () => this.boardManager.debugFinishLevel();
+            this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
+
+            this.victoryUI.onContinueCallback = (nextLvl) => {
+                SaveManager.setCurrentLevel(nextLvl);
+                this.loadLevel(nextLvl);
+            };
+            this.victoryUI.onReplayAllCallback = () => {
+                SaveManager.resetProgress();
+                this.loadLevel(1);
+            };
+
+            const savedLevel = this.startLevelOverride > 0
+                ? this.startLevelOverride
+                : SaveManager.getCurrentLevel();
+            const safeStart = Math.min(Math.max(1, savedLevel), this.totalLevels);
+            this.loadLevel(safeStart);
+        } catch (err) {
+            error('[GameController] Failed to initialize game:', err);
+        }
+    }
+
+    private loadLevel(levelNumber: number): void {
+        const levelData = this.builder.getLevelData(levelNumber);
+        if (!levelData) {
+            this.uiManager.showToast(`Level ${levelNumber} not found`);
+            return;
+        }
+        this.currentLevel = levelNumber;
+        this.victoryUI.hide();
+        this.boardManager.startLevel(levelData);
+    }
+
+    private handleLevelWon(completedLevel: number): void {
+        if (completedLevel < this.totalLevels) {
+            SaveManager.setCurrentLevel(completedLevel + 1);
+        }
+        this.victoryUI.node.setSiblingIndex(this.node.children.length - 1);
+        this.victoryUI.show(completedLevel);
+    }
+}

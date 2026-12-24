@@ -1,0 +1,65 @@
+{
+  "platform": "android",
+  "buildPath": "project://build",
+  "outputName": "android",
+  "taskName": "android",
+  "name": "SolitaireAssociation",
+  "debug": true,
+  "md5Cache": false,
+  "skipCompressTexture": false,
+  "sourceMaps": false,
+  "startScene": "08514892-e852-4b34-ab04-b7177700fe9c",
+  "scenes": [
+    {
+      "url": "db://assets/scenes/LoadingScene.scene",
+      "uuid": "08514892-e852-4b34-ab04-b7177700fe9c",
+      "inBundle": false
+    },
+    {
+      "url": "db://assets/scenes/LandingScene.scene",
+      "uuid": "d738c749-4f31-4b06-8a60-58e8b9770e75",
+      "inBundle": false
+    },
+    {
+      "url": "db://assets/scenes/GameScene.scene",
+      "uuid": "121ff6d5-cbd2-472b-9f38-406ea66c58d8",
+      "inBundle": false
+    }
+  ],
+  "useSplashScreen": false,
+  "packages": {
+    "android": {
+      "packageName": "com.solitaire.associations.journey",
+      "orientation": {
+        "portrait": true,
+        "upsideDown": false,
+        "landscapeRight": false,
+        "landscapeLeft": false
+      },
+      "apiLevel": 35,
+      "appABIs": [
+        "arm64-v8a",
+        "x86_64"
+      ],
+      "useDebugKeystore": true,
+      "keystorePath": "",
+      "keystorePassword": "",
+      "keystoreAlias": "",
+      "keystoreAliasPassword": "",
+      "appBundle": false,
+      "androidInstant": false,
+      "remoteUrl": "",
+      "sdkPath": "C:\\Users\\Babu\\AppData\\Local\\Android\\Sdk",
+      "ndkPath": "C:\\Users\\Babu\\AppData\\Local\\Android\\Sdk\\ndk\\26.3.11579264",
+      "javaHome": "C:\\Program Files\\Android\\Android Studio\\jbr",
+      "javaPath": "C:\\Program Files\\Android\\Android Studio\\jbr\\bin\\java.exe",
+      "renderBackEnd": {
+        "vulkan": false,
+        "gles3": true,
+        "gles2": true
+      },
+      "swappy": false,
+      "__version__": "1.0.1"
+    }
+  }
+}

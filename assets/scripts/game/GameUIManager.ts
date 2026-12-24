@@ -1,0 +1,817 @@
+import {
+    _decorator,
+    Color,
+    Component,
+    Graphics,
+    Label,
+    Layers,
+    Node,
+    resources,
+    Sprite,
+    SpriteFrame,
+    Tween,
+    tween,
+    UIOpacity,
+    UITransform,
+    Vec3,
+} from 'cc';
+import { SoundManager } from './SoundManager';
+
+const { ccclass } = _decorator;
+
+/**
+ * Programmatic gameplay HUD matching the supplied Level 1 reference:
+ * - Sky-blue playfield background (#4FA3E8).
+ * - Top Level tab ("Level 1") + Moves capsule ("Moves | 0").
+ * - Clean bottom touch-friendly Hint & Undo buttons.
+ * - Toast feedback message for invalid moves / completions.
+ */
+@ccclass('GameUIManager')
+export class GameUIManager extends Component {
+    private undoBadgeNode: Node | null = null;
+    private undoBadgeLabel: Label | null = null;
+    private levelLabel: Label | null = null;
+    private movesLabel: Label | null = null;
+    private progressLabel: Label | null = null;
+    private toastNode: Node | null = null;
+    private toastLabel: Label | null = null;
+
+    public onHintClicked: (() => void) | null = null;
+    public onUndoClicked: (() => void) | null = null;
+    public onRestartClicked: (() => void) | null = null;
+    public onDebugFinishClicked: (() => void) | null = null;
+
+    public buildHUD(parent: Node, width: number, height: number): void {
+        // Full-screen gradient background image (no solid Graphics color fill)
+        const bgNode = new Node('PlayfieldBg');
+        bgNode.layer = Layers.Enum.UI_2D;
+        bgNode.setPosition(0, 0, -5);
+        const bgUT = bgNode.addComponent(UITransform);
+        bgUT.setContentSize(width + 40, height + 40);
+        const bgSprite = bgNode.addComponent(Sprite);
+        bgSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+        parent.addChild(bgNode);
+        bgNode.setSiblingIndex(0);
+
+        resources.load('branding/game_bg/spriteFrame', SpriteFrame, (err, sf) => {
+            if (err || !sf) {
+                console.error('[GameUIManager] Missing assets/resources/branding/game_bg.png', err);
+                return;
+            }
+            if (bgSprite.isValid) {
+                bgSprite.spriteFrame = sf;
+                const rect = sf.rect;
+                if (rect.width > 0 && rect.height > 0) {
+                    const coverScale = Math.max((width + 40) / rect.width, (height + 40) / rect.height);
+                    bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
+                }
+            }
+        });
+
+        const topY = 1295;
+
+        // 1. Top-Left Circular Glossy Orange Settings Button (exact match to Screenshot 2)
+        this.makeSettingsButton(parent, 'SettingsButton', -565, topY, 138, () => {
+            SoundManager.playCardLift();
+            this.showToast('Tap Reset below to restart level', 1.4);
+        });
+
+        // 2. Top-Center "Level X" arch tab + Split "Moves | COUNT" Double Capsule
+        this.buildCenterMovesHUD(parent, 0, topY);
+
+        // Compact Debug Finish button tucked cleanly at bottom-left beside Reset
+        // so the ENTIRE top bar matches Screenshots 1–3 with zero clutter!
+        const bottomY = -1210;
+        this.makeButton(parent, 'RestartBtn', 'Reset', -525, bottomY, 196, 92, '#2C75C4', '#164A88', () => {
+            this.onRestartClicked?.();
+        });
+        this.makeButton(parent, 'DebugFinishBtn', 'Finish', -310, bottomY, 196, 92, '#FFBE2E', '#C98A00', () => {
+            this.onDebugFinishClicked?.();
+        });
+
+        // Bottom-right exact glossy ORANGE Hint + Undo buttons matching Screenshot 1
+        this.makeGlossyOrangeHintButton(parent, 'HintButton', 250, bottomY, 206, () => {
+            SoundManager.playCardLift();
+            this.onHintClicked?.();
+        });
+
+        this.makeGlossyOrangeUndoButton(parent, 'UndoButton', 505, bottomY, 206, () => {
+            this.onUndoClicked?.();
+        });
+
+        // Toast notification (positioned cleanly above Hint/Undo controls with no overlap)
+        const toast = new Node('Toast');
+        toast.layer = Layers.Enum.UI_2D;
+        toast.setPosition(0, bottomY + 190, 20);
+        toast.addComponent(UITransform).setContentSize(1080, 96);
+        toast.addComponent(UIOpacity).opacity = 0;
+        const tg = toast.addComponent(Graphics);
+        tg.fillColor = new Color(23, 77, 138, 240);
+        tg.strokeColor = new Color(83, 201, 244, 255);
+        tg.lineWidth = 5;
+        tg.roundRect(-540, -48, 1080, 96, 40);
+        tg.fill();
+        tg.stroke();
+        this.toastLabel = this.makeLabel(toast, 'ToastText', '', 0, 0, 1000, 80, 38, '#FFFFFF', true);
+        parent.addChild(toast);
+        this.toastNode = toast;
+    }
+
+    public setLevel(levelNumber: number): void {
+        if (this.levelLabel) {
+            this.levelLabel.string = `Level ${levelNumber}`;
+        }
+    }
+
+    public setMoves(moves: number): void {
+        if (this.movesLabel) {
+            this.movesLabel.string = String(moves);
+        }
+    }
+
+    public setProgress(completed: number, total: number): void {
+        if (this.progressLabel) {
+            this.progressLabel.string = `Categories: ${completed}/${total}`;
+        }
+    }
+
+    public setUndoCount(count: number): void {
+        if (!this.undoBadgeNode || !this.undoBadgeLabel) {
+            return;
+        }
+        const safe = Math.max(0, Math.floor(count));
+        this.undoBadgeNode.active = safe > 0;
+        this.undoBadgeLabel.string = safe > 99 ? '99' : String(safe);
+    }
+
+    public showToast(message: string, duration = 1.6): void {
+        if (!this.toastNode || !this.toastLabel) {
+            return;
+        }
+        this.toastLabel.string = message;
+        const op = this.toastNode.getComponent(UIOpacity)!;
+        tween(op).stop();
+        op.opacity = 0;
+        tween(op)
+            .to(0.16, { opacity: 255 })
+            .delay(duration)
+            .to(0.28, { opacity: 0 })
+            .start();
+    }
+
+    /**
+     * Exact pixel-matched reproduction of Screenshot 1:
+     * - Raised "Level X" arch tab tucked behind top center (deep navy #064280 + cyan #5CE1FF rim).
+     * - Split pill capsule with perfectly smooth semicircular ends (zero pinched roundRect corners),
+     *   deep navy 3D bottom lip (#04346B), bright cyan outer border (#5CE1FF),
+     *   left sky-cyan half (#2EB9F6), right deep-navy half (#064280), center cyan divider,
+     *   and bold pale-ice (#CEF5FF) outlined "Moves" + count labels.
+     */
+    private buildCenterMovesHUD(parent: Node, cx: number, cy: number): void {
+        const container = new Node('CenterMovesHUD');
+        container.layer = Layers.Enum.UI_2D;
+        container.setPosition(cx, cy, 4);
+        container.addComponent(UITransform).setContentSize(600, 220);
+        parent.addChild(container);
+
+        // 1. Raised Level arch tab tucked behind top center
+        const tabW = 310;
+        const tabH = 74;
+        const tabY = 60;
+        const tabNode = new Node('LevelTab');
+        tabNode.layer = Layers.Enum.UI_2D;
+        tabNode.setPosition(0, tabY, 0);
+        tabNode.addComponent(UITransform).setContentSize(tabW + 16, tabH + 16);
+        const tg = tabNode.addComponent(Graphics);
+        tg.fillColor = new Color(6, 66, 128, 255);    // #064280
+        tg.strokeColor = new Color(92, 225, 255, 255); // #5CE1FF
+        tg.lineWidth = 4;
+        tg.roundRect(-tabW * 0.5, -tabH * 0.5, tabW, tabH, 32);
+        tg.fill();
+        tg.stroke();
+        container.addChild(tabNode);
+
+        this.levelLabel = this.makeLabel(tabNode, 'LevelLabel', 'Level 1', 0, 12, 260, 46, 36, '#EAF8FF', true);
+        this.levelLabel.enableOutline = true;
+        this.levelLabel.outlineColor = new Color(3, 38, 82, 220);
+        this.levelLabel.outlineWidth = 2;
+
+        // 2. Main split pill capsule built with pure circle()+rect() primitives
+        //    (mathematically flawless semicircular ends — zero arc winding or pinch bugs).
+        const pw = 540;
+        const ph = 122;
+        const r = ph * 0.5;
+        const halfFlat = pw * 0.5 - r;
+
+        const fillStadium = (g: Graphics, ox: number, oy: number, w: number, h: number) => {
+            const rad = h * 0.5;
+            const flat = w * 0.5 - rad;
+            g.circle(ox - flat, oy, rad);
+            g.circle(ox + flat, oy, rad);
+            g.rect(ox - flat, oy - rad, flat * 2, h);
+            g.fill();
+        };
+
+        const pillNode = new Node('MovesCapsule');
+        pillNode.layer = Layers.Enum.UI_2D;
+        pillNode.setPosition(0, -14, 1);
+        pillNode.addComponent(UITransform).setContentSize(pw + 30, ph + 36);
+        const pg = pillNode.addComponent(Graphics);
+
+        // Deep navy 3D bottom lip (#04346B)
+        pg.fillColor = new Color(4, 52, 107, 255);
+        fillStadium(pg, 0, -10, pw + 4, ph + 2);
+
+        // Bright cyan outer rim (#5CE1FF)
+        pg.fillColor = new Color(92, 225, 255, 255);
+        fillStadium(pg, 0, 0, pw, ph);
+
+        // Deep navy inner base (#064280)
+        const border = 6;
+        const innerH = ph - border * 2;
+        const ir = innerH * 0.5;
+        pg.fillColor = new Color(6, 66, 128, 255);
+        fillStadium(pg, 0, 0, pw - border * 2, innerH);
+
+        // Left sky-cyan half (#2EB9F6): left semicircle + flat inner rectangle ending at center seam
+        pg.fillColor = new Color(46, 185, 246, 255);
+        pg.circle(-halfFlat, 0, ir);
+        pg.rect(-halfFlat, -ir, halfFlat - 2, innerH);
+        pg.fill();
+
+        // Crisp vertical cyan center divider (#5CE1FF)
+        pg.fillColor = new Color(92, 225, 255, 255);
+        pg.rect(-3, -ir, 5, innerH);
+        pg.fill();
+        container.addChild(pillNode);
+
+        // 3. Crisp pale-ice labels with bold dark-navy outlines (exact Screenshot 1 look!)
+        const movesTitle = this.makeLabel(pillNode, 'MovesTitle', 'Moves', -pw * 0.25, 1, 220, 76, 48, '#CEF5FF', true);
+        movesTitle.enableOutline = true;
+        movesTitle.outlineColor = new Color(3, 43, 94, 255);
+        movesTitle.outlineWidth = 4;
+
+        this.movesLabel = this.makeLabel(pillNode, 'MovesValue', '0', pw * 0.25, 1, 220, 84, 62, '#CEF5FF', true);
+        this.movesLabel.enableOutline = true;
+        this.movesLabel.outlineColor = new Color(3, 34, 78, 255);
+        this.movesLabel.outlineWidth = 4;
+    }
+
+    /**
+     * Exact match to Screenshot 2: top-left circular 3D glossy orange Settings gear button.
+     */
+    private makeSettingsButton(
+        parent: Node,
+        name: string,
+        x: number,
+        y: number,
+        size: number,
+        onClick: () => void
+    ): Node {
+        const root = new Node(name);
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 5);
+        root.addComponent(UITransform).setContentSize(size + 20, size + 24);
+        parent.addChild(root);
+
+        const r = size * 0.5;
+        const innerR = r * 0.80;
+
+        const base = new Node('SettingsBase');
+        base.layer = Layers.Enum.UI_2D;
+        base.addComponent(UITransform).setContentSize(size + 20, size + 28);
+        const bg = base.addComponent(Graphics);
+        // Drop shadow + grey 3D lip + crisp white circle rim
+        bg.fillColor = new Color(18, 46, 86, 85);
+        bg.circle(0, -10, r);
+        bg.fill();
+        bg.fillColor = new Color(214, 218, 224, 255);
+        bg.strokeColor = new Color(102, 108, 118, 255);
+        bg.lineWidth = 3;
+        bg.circle(0, -5, r);
+        bg.fill();
+        bg.stroke();
+        bg.fillColor = Color.WHITE;
+        bg.circle(0, 1, r - 1);
+        bg.fill();
+        root.addChild(base);
+
+        // Orange inner face
+        const face = new Node('SettingsFace');
+        face.layer = Layers.Enum.UI_2D;
+        face.addComponent(UITransform).setContentSize(innerR * 2 + 10, innerR * 2 + 10);
+        const fg = face.addComponent(Graphics);
+        fg.fillColor = new Color(204, 114, 12, 255);
+        fg.circle(0, -3, innerR);
+        fg.fill();
+        fg.fillColor = new Color(245, 157, 18, 255);
+        fg.circle(0, 2, innerR - 2);
+        fg.fill();
+        fg.strokeColor = new Color(110, 61, 8, 255);
+        fg.lineWidth = 4;
+        fg.circle(0, 0, innerR);
+        fg.stroke();
+
+        // Crisp white 8-tooth gear glyph with dark brown outline
+        const drawGear = (fill: Color, scale: number) => {
+            fg.fillColor = fill;
+            const teeth = 8;
+            for (let i = 0; i < teeth; i++) {
+                const a = (i * Math.PI * 2) / teeth;
+                const cx = Math.cos(a) * 26 * scale;
+                const cy = 2 + Math.sin(a) * 26 * scale;
+                fg.circle(cx, cy, 8 * scale);
+                fg.fill();
+            }
+            fg.circle(0, 2, 23 * scale);
+            fg.fill();
+        };
+        drawGear(new Color(106, 59, 8, 255), 1.12);
+        drawGear(Color.WHITE, 1.0);
+        // Center gear hole
+        fg.fillColor = new Color(106, 59, 8, 255);
+        fg.circle(0, 2, 11);
+        fg.fill();
+        fg.fillColor = new Color(245, 157, 18, 255);
+        fg.circle(0, 2, 7.5);
+        fg.fill();
+        root.addChild(face);
+
+        root.on(Node.EventType.TOUCH_END, () => {
+            Tween.stopAllByTarget(face);
+            tween(face)
+                .to(0.07, { scale: new Vec3(0.86, 0.86, 1) }, { easing: 'quadOut' })
+                .to(0.11, { scale: new Vec3(1.07, 1.07, 1) }, { easing: 'backOut' })
+                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .start();
+            onClick();
+        });
+        return root;
+    }
+
+    /**
+     * Exact match to Screenshot 2: dark slate-blue coin capsule + golden diamond coin + green "+" badge.
+     */
+    private buildCoinHUD(parent: Node, x: number, y: number, amountText: string): Node {
+        const root = new Node('CoinHUD');
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 5);
+        root.addComponent(UITransform).setContentSize(310, 130);
+        parent.addChild(root);
+
+        // Dark slate-blue horizontal capsule
+        const cap = new Node('CoinCapsule');
+        cap.layer = Layers.Enum.UI_2D;
+        cap.setPosition(28, 0, 0);
+        cap.addComponent(UITransform).setContentSize(230, 82);
+        const cg = cap.addComponent(Graphics);
+        cg.fillColor = new Color(68, 98, 122, 235);
+        cg.strokeColor = new Color(115, 152, 180, 170);
+        cg.lineWidth = 3;
+        cg.roundRect(-115, -41, 230, 82, 41);
+        cg.fill();
+        cg.stroke();
+        root.addChild(cap);
+        this.makeLabel(cap, 'CoinValue', amountText, 18, 0, 150, 60, 42, '#FFFFFF', true);
+
+        // Glossy gold coin overlapping left edge of capsule
+        const coin = new Node('CoinIcon');
+        coin.layer = Layers.Enum.UI_2D;
+        coin.setPosition(-92, 0, 2);
+        coin.addComponent(UITransform).setContentSize(124, 124);
+        const g = coin.addComponent(Graphics);
+        // Shadow
+        g.fillColor = new Color(18, 46, 86, 75);
+        g.circle(0, -6, 56);
+        g.fill();
+        // Outer deep gold ring
+        g.fillColor = new Color(204, 142, 0, 255);
+        g.circle(0, 0, 56);
+        g.fill();
+        // Bright gold body
+        g.fillColor = new Color(255, 212, 34, 255);
+        g.circle(0, 2, 48);
+        g.fill();
+        // Crisp 4-point star emblem inside coin
+        g.fillColor = new Color(255, 240, 120, 255);
+        g.strokeColor = new Color(214, 148, 0, 220);
+        g.lineWidth = 3;
+        const star = (rOuter: number, rInner: number) => {
+            for (let i = 0; i < 8; i++) {
+                const rad = (i * Math.PI) / 4;
+                const rr = i % 2 === 0 ? rOuter : rInner;
+                const px = Math.cos(rad) * rr;
+                const py = 2 + Math.sin(rad) * rr;
+                if (i === 0) g.moveTo(px, py);
+                else g.lineTo(px, py);
+            }
+            g.close();
+        };
+        star(29, 11);
+        g.fill();
+        g.stroke();
+        root.addChild(coin);
+
+        // Small glossy green "+" badge at bottom-right of coin
+        const plus = new Node('CoinPlusBadge');
+        plus.layer = Layers.Enum.UI_2D;
+        plus.setPosition(-54, -36, 4);
+        plus.addComponent(UITransform).setContentSize(50, 50);
+        const pg = plus.addComponent(Graphics);
+        pg.fillColor = new Color(18, 122, 34, 255);
+        pg.circle(0, -2, 22);
+        pg.fill();
+        pg.fillColor = new Color(34, 212, 66, 255);
+        pg.strokeColor = Color.WHITE;
+        pg.lineWidth = 3;
+        pg.circle(0, 0, 21);
+        pg.fill();
+        pg.stroke();
+        // White "+" glyph
+        pg.strokeColor = Color.WHITE;
+        pg.lineWidth = 6;
+        pg.lineCap = Graphics.LineCap.ROUND;
+        pg.moveTo(-9, 0);
+        pg.lineTo(9, 0);
+        pg.moveTo(0, -9);
+        pg.lineTo(0, 9);
+        pg.stroke();
+        root.addChild(plus);
+
+        return root;
+    }
+
+    /**
+     * Exact pixel-matched 3D glossy marigold-orange button shell with:
+     * - soft shadow, dark cool-grey outer hairline, thick light-grey 3D lip, pure white frame,
+     * - dark warm-brown inner border stroke (#6E3D08), burnt-amber bevel, smooth #F59D12 face.
+     */
+    private createOrangeButtonShell(
+        parent: Node,
+        name: string,
+        x: number,
+        y: number,
+        size: number
+    ): { root: Node; faceNode: Node; rippleNode: Node } {
+        const root = new Node(name);
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 6);
+        root.addComponent(UITransform).setContentSize(size + 30, size + 30);
+        parent.addChild(root);
+
+        const outerR = size * 0.34;
+        const innerSize = size * 0.80;
+        const innerR = innerSize * 0.29;
+        const lipOffset = size * 0.055;
+
+        // 1. Expanding white-gold tap ripple ring (behind button)
+        const rippleNode = new Node('TapRipple');
+        rippleNode.layer = Layers.Enum.UI_2D;
+        rippleNode.addComponent(UITransform).setContentSize(size + 70, size + 70);
+        const rg = rippleNode.addComponent(Graphics);
+        rg.strokeColor = new Color(255, 245, 190, 230);
+        rg.lineWidth = 10;
+        rg.roundRect(-size * 0.5, -size * 0.5, size, size, outerR);
+        rg.stroke();
+        rippleNode.addComponent(UIOpacity).opacity = 0;
+        root.addChild(rippleNode);
+
+        // 2. Stationary crisp white outer 3D squircle frame with grey lower bevel + hairline outline
+        const borderNode = new Node('WhiteBorder');
+        borderNode.layer = Layers.Enum.UI_2D;
+        borderNode.addComponent(UITransform).setContentSize(size + 24, size + 36);
+        const bg = borderNode.addComponent(Graphics);
+
+        // Soft blue-grey drop shadow underneath
+        bg.fillColor = new Color(18, 46, 86, 95);
+        bg.roundRect(-size * 0.5, -size * 0.5 - lipOffset - 10, size, size, outerR);
+        bg.fill();
+
+        // Dark cool-grey outer hairline around lower 3D lip
+        bg.fillColor = new Color(214, 218, 224, 255);
+        bg.strokeColor = new Color(102, 108, 118, 255);
+        bg.lineWidth = 4;
+        bg.roundRect(-size * 0.5, -size * 0.5 - lipOffset, size, size, outerR);
+        bg.fill();
+        bg.stroke();
+
+        // Pure crisp white upper rim frame
+        bg.fillColor = Color.WHITE;
+        bg.roundRect(-size * 0.5, -size * 0.5 + 2, size, size - 2, outerR);
+        bg.fill();
+
+        // Subtle inner shadow groove right beneath orange face
+        bg.fillColor = new Color(192, 198, 206, 200);
+        bg.roundRect(-innerSize * 0.5 - 3, -innerSize * 0.5 - 6, innerSize + 6, innerSize + 4, innerR + 3);
+        bg.fill();
+        root.addChild(borderNode);
+
+        // 3. Smooth glossy marigold-orange inner face (animates on press!)
+        const faceNode = new Node('OrangeFace');
+        faceNode.layer = Layers.Enum.UI_2D;
+        faceNode.addComponent(UITransform).setContentSize(innerSize + 12, innerSize + 16);
+        const fg = faceNode.addComponent(Graphics);
+
+        // Lower burnt-amber depth bevel
+        fg.fillColor = new Color(204, 114, 12, 255);
+        fg.roundRect(-innerSize * 0.5, -innerSize * 0.5 - 5, innerSize, innerSize + 2, innerR);
+        fg.fill();
+
+        // Main smooth warm marigold-orange body (#F59D12)
+        fg.fillColor = new Color(245, 157, 18, 255);
+        fg.roundRect(-innerSize * 0.5, -innerSize * 0.5 + 3, innerSize, innerSize - 4, innerR);
+        fg.fill();
+
+        // Subtle warm golden top inner edge highlight
+        fg.strokeColor = new Color(255, 206, 84, 210);
+        fg.lineWidth = 4;
+        fg.roundRect(-innerSize * 0.5 + 5, -innerSize * 0.5 + 8, innerSize - 10, innerSize - 14, innerR * 0.88);
+        fg.stroke();
+
+        // Crisp dark warm-brown border stroke hugging the entire orange squircle (#6E3D08)
+        fg.strokeColor = new Color(110, 61, 8, 255);
+        fg.lineWidth = 5;
+        fg.roundRect(-innerSize * 0.5, -innerSize * 0.5 - 3, innerSize, innerSize + 4, innerR);
+        fg.stroke();
+        root.addChild(faceNode);
+
+        return { root, faceNode, rippleNode };
+    }
+
+    private playButtonTapFeedback(faceNode: Node, rippleNode: Node, iconNode?: Node): void {
+        Tween.stopAllByTarget(faceNode);
+        tween(faceNode)
+            .to(0.07, { scale: new Vec3(0.86, 0.86, 1) }, { easing: 'quadOut' })
+            .to(0.11, { scale: new Vec3(1.07, 1.07, 1) }, { easing: 'backOut' })
+            .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+            .start();
+
+        if (iconNode) {
+            Tween.stopAllByTarget(iconNode);
+            tween(iconNode)
+                .to(0.07, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' })
+                .to(0.12, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'backOut' })
+                .to(0.09, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .start();
+        }
+
+        const rOp = rippleNode.getComponent(UIOpacity)!;
+        Tween.stopAllByTarget(rippleNode);
+        Tween.stopAllByTarget(rOp);
+        rippleNode.setScale(0.95, 0.95, 1);
+        rOp.opacity = 230;
+        tween(rippleNode)
+            .to(0.32, { scale: new Vec3(1.28, 1.28, 1) }, { easing: 'quadOut' })
+            .start();
+        tween(rOp)
+            .to(0.32, { opacity: 0 }, { easing: 'quadOut' })
+            .start();
+    }
+
+    private makeGlossyOrangeHintButton(
+        parent: Node,
+        name: string,
+        x: number,
+        y: number,
+        size: number,
+        onClick: () => void
+    ): Node {
+        const { root, faceNode, rippleNode } = this.createOrangeButtonShell(parent, name, x, y, size);
+
+        // Outlined white lightbulb glyph matching reference exactly
+        const iconNode = new Node('HintIcon');
+        iconNode.layer = Layers.Enum.UI_2D;
+        iconNode.addComponent(UITransform).setContentSize(size, size);
+        const g = iconNode.addComponent(Graphics);
+        const outlineColor = new Color(106, 59, 8, 255); // #6A3B08
+
+        // 5 small outlined capsule sun-rays around top & sides
+        const angles = [90, 136, 44, 180, 0];
+        for (const deg of angles) {
+            const rad = (deg * Math.PI) / 180;
+            const cx = Math.cos(rad) * 44;
+            const cy = 6 + Math.sin(rad) * 44;
+            const rx = Math.cos(rad) * 7;
+            const ry = Math.sin(rad) * 7;
+
+            // Dark brown outer stroke
+            g.strokeColor = outlineColor;
+            g.lineCap = Graphics.LineCap.ROUND;
+            g.lineWidth = 17;
+            g.moveTo(cx - rx, cy - ry);
+            g.lineTo(cx + rx, cy + ry);
+            g.stroke();
+
+            // Crisp white inner fill
+            g.strokeColor = Color.WHITE;
+            g.lineWidth = 9;
+            g.moveTo(cx - rx, cy - ry);
+            g.lineTo(cx + rx, cy + ry);
+            g.stroke();
+        }
+
+        // Bulb outer dark-brown silhouette stroke
+        g.fillColor = outlineColor;
+        g.circle(0, 6, 31);
+        g.fill();
+        g.roundRect(-19, -29, 38, 28, 9);
+        g.fill();
+        g.roundRect(-15, -39, 30, 12, 6);
+        g.fill();
+
+        // Crisp pure-white bulb inner fill
+        g.fillColor = Color.WHITE;
+        g.circle(0, 6, 26);
+        g.fill();
+        g.roundRect(-14, -24, 28, 24, 6);
+        g.fill();
+        g.roundRect(-10, -34, 20, 7, 3.5);
+        g.fill();
+
+        // Crisp inner screw divider line
+        g.strokeColor = outlineColor;
+        g.lineWidth = 4;
+        g.moveTo(-14, -23);
+        g.lineTo(14, -23);
+        g.stroke();
+        root.addChild(iconNode);
+
+        // Top-right white circular badge with bold black Play triangle (exact match!)
+        const badge = new Node('HintPlayBadge');
+        badge.layer = Layers.Enum.UI_2D;
+        badge.setPosition(size * 0.34, size * 0.38, 8);
+        badge.addComponent(UITransform).setContentSize(68, 68);
+        const pb = badge.addComponent(Graphics);
+        pb.fillColor = new Color(30, 40, 56, 70);
+        pb.circle(0, -4, 30);
+        pb.fill();
+        pb.fillColor = Color.WHITE;
+        pb.strokeColor = new Color(72, 76, 84, 255);
+        pb.lineWidth = 4;
+        pb.circle(0, 0, 29);
+        pb.fill();
+        pb.stroke();
+        // Bold black play triangle pointing right
+        pb.fillColor = new Color(18, 18, 20, 255);
+        pb.moveTo(-8, 13);
+        pb.lineTo(14, 0);
+        pb.lineTo(-8, -13);
+        pb.close();
+        pb.fill();
+        root.addChild(badge);
+
+        root.on(Node.EventType.TOUCH_END, () => {
+            this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
+            onClick();
+        });
+
+        return root;
+    }
+
+    private makeGlossyOrangeUndoButton(
+        parent: Node,
+        name: string,
+        x: number,
+        y: number,
+        size: number,
+        onClick: () => void
+    ): Node {
+        const { root, faceNode, rippleNode } = this.createOrangeButtonShell(parent, name, x, y, size);
+
+        // Outlined crisp white curved left-pointing undo arrow (exact match!)
+        const iconNode = new Node('UndoIcon');
+        iconNode.layer = Layers.Enum.UI_2D;
+        iconNode.addComponent(UITransform).setContentSize(size, size);
+        const g = iconNode.addComponent(Graphics);
+        const outlineColor = new Color(106, 59, 8, 255); // #6A3B08
+
+        const buildArrowPath = () => {
+            g.moveTo(-48, 8);
+            g.lineTo(-8, 38);
+            g.lineTo(-8, 19);
+            g.quadraticCurveTo(44, 19, 46, -29);
+            g.quadraticCurveTo(22, -5, -8, -5);
+            g.lineTo(-8, -23);
+            g.close();
+        };
+
+        // Dark warm-brown outer outline + pure white fill
+        g.strokeColor = outlineColor;
+        g.lineJoin = Graphics.LineJoin.ROUND;
+        g.lineWidth = 10;
+        buildArrowPath();
+        g.stroke();
+
+        g.fillColor = Color.WHITE;
+        buildArrowPath();
+        g.fill();
+        root.addChild(iconNode);
+
+        // Live red undo-count badge in top-right corner with dark maroon border
+        const badge = new Node('UndoBadge');
+        badge.layer = Layers.Enum.UI_2D;
+        badge.setPosition(size * 0.35, size * 0.38, 8);
+        badge.addComponent(UITransform).setContentSize(68, 68);
+        const bg = badge.addComponent(Graphics);
+        bg.fillColor = new Color(30, 40, 56, 70);
+        bg.circle(0, -4, 30);
+        bg.fill();
+        bg.fillColor = new Color(232, 20, 28, 255);
+        bg.strokeColor = new Color(122, 11, 16, 255);
+        bg.lineWidth = 4;
+        bg.circle(0, 0, 29);
+        bg.fill();
+        bg.stroke();
+        this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 1, 52, 52, 34, '#FFFFFF', true);
+        badge.active = false;
+        root.addChild(badge);
+        this.undoBadgeNode = badge;
+
+        root.on(Node.EventType.TOUCH_END, () => {
+            this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
+            onClick();
+        });
+
+        return root;
+    }
+
+    private makeButton(
+        parent: Node,
+        name: string,
+        text: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        fill: string,
+        stroke: string,
+        onClick: () => void
+    ): Node {
+        const btn = this.makeRoundRect(parent, name, x, y, w, h, fill, stroke, 6, 38);
+        this.makeLabel(btn, `${name}_Label`, text, 0, 2, w - 30, h - 20, 44, '#FFFFFF', true);
+        btn.on(Node.EventType.TOUCH_END, () => {
+            tween(btn)
+                .to(0.06, { scale: new Vec3(0.93, 0.93, 1) })
+                .to(0.09, { scale: new Vec3(1, 1, 1) })
+                .start();
+            onClick();
+        });
+        return btn;
+    }
+
+    private makeRoundRect(
+        parent: Node,
+        name: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        fill: string,
+        stroke: string,
+        lineWidth: number,
+        radius: number
+    ): Node {
+        const n = new Node(name);
+        n.layer = Layers.Enum.UI_2D;
+        n.setPosition(x, y, 0);
+        n.addComponent(UITransform).setContentSize(w, h);
+        const g = n.addComponent(Graphics);
+        g.fillColor = new Color().fromHEX(fill);
+        g.strokeColor = new Color().fromHEX(stroke);
+        g.lineWidth = lineWidth;
+        g.roundRect(-w / 2, -h / 2, w, h, Math.min(radius, w / 2, h / 2));
+        g.fill();
+        if (lineWidth > 0) g.stroke();
+        parent.addChild(n);
+        return n;
+    }
+
+    private makeLabel(
+        parent: Node,
+        name: string,
+        text: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        fontSize: number,
+        color: string,
+        bold: boolean
+    ): Label {
+        const n = new Node(name);
+        n.layer = Layers.Enum.UI_2D;
+        n.setPosition(x, y, 0);
+        n.addComponent(UITransform).setContentSize(w, h);
+        const l = n.addComponent(Label);
+        l.string = text;
+        l.fontSize = fontSize;
+        l.lineHeight = Math.round(fontSize * 1.15);
+        l.color = new Color().fromHEX(color);
+        l.isBold = bold;
+        l.horizontalAlign = Label.HorizontalAlign.CENTER;
+        l.verticalAlign = Label.VerticalAlign.CENTER;
+        l.overflow = Label.Overflow.SHRINK;
+        parent.addChild(n);
+        return l;
+    }
+}
