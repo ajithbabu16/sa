@@ -80,10 +80,34 @@ export class HomeScreenOverlay extends Component {
             this.onSettingsClicked?.();
         });
 
-        // 3. Exact green "Level X" CTA button at (0, -965)
+        // 3. Center hero logo (aspect-preserving, exact middle position matching reference)
+        this.buildCenterLogo(0, 160, 1020);
+
+        // 4. Exact green "Level X" CTA button at (0, -965)
         this.buildLevelCTA(0, -965, 800, 232, () => {
             SoundManager.playCardLift();
             this.onPlayClicked?.();
+        });
+    }
+
+    private buildCenterLogo(x: number, y: number, targetWidth: number): void {
+        const logoNode = new Node('HomeLogo');
+        logoNode.layer = Layers.Enum.UI_2D;
+        logoNode.setPosition(x, y, 4);
+        const ut = logoNode.addComponent(UITransform);
+        ut.setContentSize(targetWidth, Math.round(targetWidth * 0.62));
+        const sp = logoNode.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.node.addChild(logoNode);
+
+        resources.load('ui/home/home_logo/spriteFrame', SpriteFrame, (err, sf) => {
+            if (!this.isValid || err || !sf || !sp.isValid) return;
+            sp.spriteFrame = sf;
+            const rect = sf.rect;
+            if (rect.width > 0 && rect.height > 0) {
+                const h = Math.round(targetWidth * (rect.height / rect.width));
+                ut.setContentSize(targetWidth, h);
+            }
         });
     }
 
