@@ -40,6 +40,7 @@ export class GameUIManager extends Component {
     public onUndoClicked: (() => void) | null = null;
     public onRestartClicked: (() => void) | null = null;
     public onDebugFinishClicked: (() => void) | null = null;
+    public onSettingsClicked: (() => void) | null = null;
 
     public buildHUD(parent: Node, width: number, height: number): void {
         // Full-screen gradient background image (no solid Graphics color fill)
@@ -73,7 +74,9 @@ export class GameUIManager extends Component {
         // 1. Top-Left Circular Glossy Orange Settings Button
         this.makeSettingsButton(parent, 'SettingsButton', -560, topY, 148, () => {
             SoundManager.playCardLift();
-            this.showToast('Tap Reset below to restart level', 1.4);
+            if (this.onSettingsClicked) {
+                this.onSettingsClicked();
+            }
         });
 
         // 2. Top-Center "Level X" arch tab + Split "Moves | COUNT" Double Capsule
@@ -295,6 +298,18 @@ export class GameUIManager extends Component {
         bg.fillColor = Color.WHITE;
         bg.circle(0, 1, r - 1);
         bg.fill();
+        // White expanding tap ripple ring behind outer white rim (matches Hint/Undo feedback)
+        const rippleNode = new Node('SettingsTapRipple');
+        rippleNode.layer = Layers.Enum.UI_2D;
+        rippleNode.addComponent(UITransform).setContentSize(size + 52, size + 52);
+        rippleNode.addComponent(UIOpacity).opacity = 0;
+        const rg = rippleNode.addComponent(Graphics);
+        rg.strokeColor = new Color(255, 255, 255, 220);
+        rg.lineWidth = 7;
+        rg.circle(0, 0, r + 6);
+        rg.stroke();
+        root.addChild(rippleNode);
+
         root.addChild(base);
 
         // Orange inner face
@@ -356,13 +371,16 @@ export class GameUIManager extends Component {
         fg.fill();
         root.addChild(face);
 
-        root.on(Node.EventType.TOUCH_END, () => {
+        root.on(Node.EventType.TOUCH_START, () => {
             Tween.stopAllByTarget(face);
-            tween(face)
-                .to(0.07, { scale: new Vec3(0.86, 0.86, 1) }, { easing: 'quadOut' })
-                .to(0.11, { scale: new Vec3(1.07, 1.07, 1) }, { easing: 'backOut' })
-                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
-                .start();
+            tween(face).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(face);
+            tween(face).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_END, () => {
+            this.playButtonTapFeedback(face, rippleNode);
             onClick();
         });
         return root;
@@ -679,6 +697,18 @@ export class GameUIManager extends Component {
         pb.fill();
         root.addChild(badge);
 
+        root.on(Node.EventType.TOUCH_START, () => {
+            Tween.stopAllByTarget(faceNode);
+            Tween.stopAllByTarget(iconNode);
+            tween(faceNode).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
+            tween(iconNode).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(faceNode);
+            Tween.stopAllByTarget(iconNode);
+            tween(faceNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            tween(iconNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+        });
         root.on(Node.EventType.TOUCH_END, () => {
             this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
             onClick();
@@ -746,6 +776,18 @@ export class GameUIManager extends Component {
         root.addChild(badge);
         this.undoBadgeNode = badge;
 
+        root.on(Node.EventType.TOUCH_START, () => {
+            Tween.stopAllByTarget(faceNode);
+            Tween.stopAllByTarget(iconNode);
+            tween(faceNode).to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' }).start();
+            tween(iconNode).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(faceNode);
+            Tween.stopAllByTarget(iconNode);
+            tween(faceNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            tween(iconNode).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+        });
         root.on(Node.EventType.TOUCH_END, () => {
             this.playButtonTapFeedback(faceNode, rippleNode, iconNode);
             onClick();
@@ -767,11 +809,30 @@ export class GameUIManager extends Component {
         onClick: () => void
     ): Node {
         const btn = this.makeRoundRect(parent, name, x, y, w, h, fill, stroke, 6, 38);
+        const btnOp = btn.addComponent(UIOpacity);
+        btnOp.opacity = 255;
         this.makeLabel(btn, `${name}_Label`, text, 0, 2, w - 30, h - 20, 44, '#FFFFFF', true);
+        btn.on(Node.EventType.TOUCH_START, () => {
+            Tween.stopAllByTarget(btn);
+            Tween.stopAllByTarget(btnOp);
+            tween(btn).to(0.06, { scale: new Vec3(0.91, 0.91, 1) }, { easing: 'quadOut' }).start();
+            btnOp.opacity = 225;
+        });
+        btn.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(btn);
+            Tween.stopAllByTarget(btnOp);
+            tween(btn).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+            tween(btnOp).to(0.10, { opacity: 255 }, { easing: 'quadOut' }).start();
+        });
         btn.on(Node.EventType.TOUCH_END, () => {
+            SoundManager.playCardLift();
+            Tween.stopAllByTarget(btn);
+            Tween.stopAllByTarget(btnOp);
+            tween(btnOp).to(0.14, { opacity: 255 }, { easing: 'quadOut' }).start();
             tween(btn)
-                .to(0.06, { scale: new Vec3(0.93, 0.93, 1) })
-                .to(0.09, { scale: new Vec3(1, 1, 1) })
+                .to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' })
+                .to(0.11, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
+                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
                 .start();
             onClick();
         });

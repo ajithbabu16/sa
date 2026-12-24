@@ -2,6 +2,9 @@ import { sys } from 'cc';
 
 const STORAGE_KEY_LEVEL = 'solitaire_associations_current_level';
 const STORAGE_KEY_BEST = 'solitaire_associations_highest_level';
+const STORAGE_KEY_MUSIC = 'solitaire_associations_music_enabled';
+const STORAGE_KEY_SOUND = 'solitaire_associations_sound_enabled';
+const STORAGE_KEY_HAPTICS = 'solitaire_associations_haptics_enabled';
 
 /**
  * Persists player level progression safely across sessions on Android, Web, and Preview.
@@ -42,5 +45,47 @@ export class SaveManager {
 
     public static resetProgress(): void {
         this.setCurrentLevel(1);
+    }
+
+    private static getBool(key: string, defaultValue = true): boolean {
+        try {
+            const raw = sys.localStorage.getItem(key);
+            if (raw === null || raw === undefined || raw === '') return defaultValue;
+            return raw === '1' || raw === 'true';
+        } catch {
+            return defaultValue;
+        }
+    }
+
+    private static setBool(key: string, value: boolean): void {
+        try {
+            sys.localStorage.setItem(key, value ? '1' : '0');
+        } catch {
+            // Ignore storage quota errors in restricted webviews.
+        }
+    }
+
+    public static getMusicEnabled(): boolean {
+        return this.getBool(STORAGE_KEY_MUSIC, true);
+    }
+
+    public static setMusicEnabled(value: boolean): void {
+        this.setBool(STORAGE_KEY_MUSIC, value);
+    }
+
+    public static getSoundEnabled(): boolean {
+        return this.getBool(STORAGE_KEY_SOUND, true);
+    }
+
+    public static setSoundEnabled(value: boolean): void {
+        this.setBool(STORAGE_KEY_SOUND, value);
+    }
+
+    public static getHapticsEnabled(): boolean {
+        return this.getBool(STORAGE_KEY_HAPTICS, true);
+    }
+
+    public static setHapticsEnabled(value: boolean): void {
+        this.setBool(STORAGE_KEY_HAPTICS, value);
     }
 }

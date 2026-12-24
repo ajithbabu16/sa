@@ -5,6 +5,7 @@ import { Level1Builder } from './Level1Builder';
 import { LevelCompleteUI } from './LevelCompleteUI';
 import { SaveManager } from './SaveManager';
 import { TutorialManager } from './TutorialManager';
+import { SettingsPopupLayout } from '../ui/SettingsPopupLayout';
 
 const { ccclass, property } = _decorator;
 
@@ -23,6 +24,7 @@ export class GameController extends Component {
     private boardManager!: BoardManager;
     private tutorial!: TutorialManager;
     private victoryUI!: LevelCompleteUI;
+    private settingsPopup!: SettingsPopupLayout;
     private builder = new Level1Builder();
     private currentLevel = 1;
     private totalLevels = 30;
@@ -57,14 +59,24 @@ export class GameController extends Component {
             this.victoryUI.autoBuildOnStart = false;
             this.victoryUI.hide();
 
+            // Dedicated SettingsPopup node on Canvas (preloaded hidden until gear icon is tapped)
+            const settingsNode = new Node('SettingsPopup');
+            settingsNode.layer = Layers.Enum.UI_2D;
+            settingsNode.active = false;
+            this.node.addChild(settingsNode);
+            this.settingsPopup = settingsNode.addComponent(SettingsPopupLayout);
+            this.settingsPopup.preload();
+
             const data = await this.builder.init(puzzleRoot, this.uiManager, this.boardManager, this.tutorial);
             this.totalLevels = data.levels.length;
             this.victoryUI.totalLevels = this.totalLevels;
 
             victoryNode.setSiblingIndex(this.node.children.length - 1);
+            settingsNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
             this.uiManager.onDebugFinishClicked = () => this.boardManager.debugFinishLevel();
+            this.uiManager.onSettingsClicked = () => this.settingsPopup.openPopup();
             this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
 
             this.victoryUI.onContinueCallback = (nextLvl) => {
