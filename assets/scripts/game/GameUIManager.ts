@@ -32,9 +32,12 @@ export class GameUIManager extends Component {
     private undoBadgeLabel: Label | null = null;
     private levelLabel: Label | null = null;
     private movesLabel: Label | null = null;
+    private movesInfinityNode: Node | null = null;
     private progressLabel: Label | null = null;
     private toastNode: Node | null = null;
     private toastLabel: Label | null = null;
+    private settingsButtonNode: Node | null = null;
+    private bottomControlNodes: Node[] = [];
 
     public onHintClicked: (() => void) | null = null;
     public onUndoClicked: (() => void) | null = null;
@@ -72,7 +75,7 @@ export class GameUIManager extends Component {
         const topY = 1320;
 
         // 1. Top-Left Circular Glossy Orange Settings Button (left edge aligned flush with column 0 card edge at x=-669)
-        this.makeSettingsButton(parent, 'SettingsButton', -595, topY, 148, () => {
+        this.settingsButtonNode = this.makeSettingsButton(parent, 'SettingsButton', -595, topY, 148, () => {
             SoundManager.playCardLift();
             if (this.onSettingsClicked) {
                 this.onSettingsClicked();
@@ -85,23 +88,25 @@ export class GameUIManager extends Component {
         // Compact Debug Finish button tucked cleanly at bottom-left beside Reset
         // so the ENTIRE top bar matches Screenshots 1–3 with zero clutter!
         const bottomY = -1210;
-        this.makeButton(parent, 'RestartBtn', 'Reset', -525, bottomY, 196, 92, '#2C75C4', '#164A88', () => {
+        const resetBtn = this.makeButton(parent, 'RestartBtn', 'Reset', -525, bottomY, 196, 92, '#2C75C4', '#164A88', () => {
             this.onRestartClicked?.();
         });
-        this.makeButton(parent, 'DebugFinishBtn', 'Finish', -310, bottomY, 196, 92, '#FFBE2E', '#C98A00', () => {
+        const finishBtn = this.makeButton(parent, 'DebugFinishBtn', 'Finish', -310, bottomY, 196, 92, '#FFBE2E', '#C98A00', () => {
             this.onDebugFinishClicked?.();
         });
 
         // Bottom-right exact glossy ORANGE Hint + Undo buttons matching Screenshot 4
         // Wider airy gap matching Screenshot 4 (195 vs 510 = 315px center-to-center)
-        this.makeGlossyOrangeHintButton(parent, 'HintButton', 195, bottomY, 206, () => {
+        const hintBtn = this.makeGlossyOrangeHintButton(parent, 'HintButton', 195, bottomY, 206, () => {
             SoundManager.playCardLift();
             this.onHintClicked?.();
         });
 
-        this.makeGlossyOrangeUndoButton(parent, 'UndoButton', 510, bottomY, 206, () => {
+        const undoBtn = this.makeGlossyOrangeUndoButton(parent, 'UndoButton', 510, bottomY, 206, () => {
             this.onUndoClicked?.();
         });
+
+        this.bottomControlNodes = [resetBtn, finishBtn, hintBtn, undoBtn];
 
         // Toast notification (positioned cleanly above Hint/Undo controls with no overlap)
         const toast = new Node('Toast');
@@ -128,8 +133,36 @@ export class GameUIManager extends Component {
     }
 
     public setMoves(moves: number): void {
+        if (this.movesInfinityNode && this.movesInfinityNode.isValid) {
+            this.movesInfinityNode.active = false;
+        }
         if (this.movesLabel) {
+            this.movesLabel.node.active = true;
             this.movesLabel.string = String(moves);
+            this.movesLabel.fontSize = 62;
+        }
+    }
+
+    public setMovesInfinite(infinite: boolean): void {
+        if (this.movesInfinityNode && this.movesInfinityNode.isValid) {
+            this.movesInfinityNode.active = infinite;
+        }
+        if (this.movesLabel) {
+            this.movesLabel.node.active = !infinite;
+        }
+    }
+
+    public setBottomControlsVisible(visible: boolean): void {
+        for (const n of this.bottomControlNodes) {
+            if (n && n.isValid) {
+                n.active = visible;
+            }
+        }
+    }
+
+    public setSettingsButtonVisible(visible: boolean): void {
+        if (this.settingsButtonNode && this.settingsButtonNode.isValid) {
+            this.settingsButtonNode.active = visible;
         }
     }
 
@@ -259,6 +292,51 @@ export class GameUIManager extends Component {
         this.movesLabel.enableOutline = true;
         this.movesLabel.outlineColor = new Color(3, 34, 78, 255);
         this.movesLabel.outlineWidth = 4;
+
+        // Crisp bold vector cyan ∞ infinity icon matching Screenshot 2 exactly!
+        const infNode = new Node('MovesInfinityIcon');
+        infNode.layer = Layers.Enum.UI_2D;
+        infNode.setPosition(pw * 0.25 - 4, 1, 2);
+        infNode.addComponent(UITransform).setContentSize(180, 96);
+        const ig = infNode.addComponent(Graphics);
+        ig.lineCap = Graphics.LineCap.ROUND;
+        ig.lineJoin = Graphics.LineJoin.ROUND;
+
+        const drawInfinityPath = (oy: number, rx: number, ry: number) => {
+            const steps = 64;
+            for (let i = 0; i <= steps; i++) {
+                const t = (i / steps) * Math.PI * 2;
+                const sinT = Math.sin(t);
+                const cosT = Math.cos(t);
+                const denom = 1 + sinT * sinT;
+                const x = (rx * cosT) / denom;
+                const y = oy + (ry * sinT * cosT) / denom;
+                if (i === 0) ig.moveTo(x, y);
+                else ig.lineTo(x, y);
+            }
+            ig.close();
+        };
+
+        // Deep navy outer shadow & outline matching pill aesthetic
+        ig.strokeColor = new Color(3, 30, 72, 255);
+        ig.lineWidth = 27;
+        drawInfinityPath(-3, 56, 48);
+        ig.stroke();
+
+        ig.strokeColor = new Color(3, 38, 88, 255);
+        ig.lineWidth = 24;
+        drawInfinityPath(0, 56, 48);
+        ig.stroke();
+
+        // Bright glowing sky-cyan body (#8CF2FF)
+        ig.strokeColor = new Color(140, 242, 255, 255);
+        ig.lineWidth = 15;
+        drawInfinityPath(0, 56, 48);
+        ig.stroke();
+
+        infNode.active = false;
+        pillNode.addChild(infNode);
+        this.movesInfinityNode = infNode;
     }
 
     /**

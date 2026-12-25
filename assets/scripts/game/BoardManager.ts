@@ -11,6 +11,7 @@ import { CardData, GameSnapshot, LayoutConfig, LevelJson } from './GameTypes';
 import { GameUIManager } from './GameUIManager';
 import { HintManager } from './HintManager';
 import { LevelLoader } from './LevelLoader';
+import { buildLevel1FTUEDeal, FTUE_STEPS, FTUEStepDef } from './Level1FTUE';
 import { MoveValidator } from './MoveValidator';
 import { SoundManager } from './SoundManager';
 import { TutorialManager } from './TutorialManager';
@@ -59,6 +60,10 @@ export class BoardManager extends Component {
     private moves = 0;
     private isBusy = false;
     private hintedCardIds: string[] = [];
+
+    // Level 1 FTUE state (0 = inactive / Levels 2–30)
+    private ftueActive = false;
+    private ftueStepIndex = 0;
 
     // Impressive, bold portrait card proportions matching the 1440 x 3200 design canvas
     private readonly layout: LayoutConfig = {
@@ -127,6 +132,7 @@ export class BoardManager extends Component {
         );
 
         this.buildStaticSlots();
+        this.tutorial.initHandOverlay(this.overlayLayer);
     }
 
     public startLevel(level: LevelJson): void {
@@ -149,60 +155,80 @@ export class BoardManager extends Component {
         this.cardNodes.clear();
         this.cardComps.clear();
 
-        const { categoryCards, wordCards, categories } = LevelLoader.buildCardsForLevel(level);
-        this.association.initialize(categories);
-        this.categories.reset();
+        // Use exact scripted FTUE layout on Level 1; Levels 2–30 use levels.json untouched.
+        let allCards: CardData[];
+        if (levelNum === 1) {
+            const ftueDeal = buildLevel1FTUEDeal();
+            this.association.initialize(ftueDeal.categories);
+            this.categories.reset();
+            this.deck.registerCards(ftueDeal.allCards);
+            allCards = ftueDeal.allCards;
 
-        const allCards = [...categoryCards, ...wordCards];
-        this.deck.registerCards(allCards);
+            // Pre-fill Slot 1: Tree (2/4, Branch visible)
+            const pf = ftueDeal.preFilledSlot;
+            this.categories.activateCategory(pf.slotIndex, pf.categoryId, pf.categoryName, pf.targetCount);
+            for (const cid of pf.collectedIds) {
+                this.categories.addWordToSlot(pf.slotIndex, cid);
+            }
 
-        // Deterministic fair deal across 4 tableau columns + draw pile
-        const shuffledCats = this.deck.shuffleSeeded(categoryCards, levelNum * 17 + 3);
-        const shuffledWords = this.deck.shuffleSeeded(wordCards, levelNum * 31 + 7);
+            this.columns.reset(ftueDeal.columns);
+            this.drawPile.reset(ftueDeal.drawIds, []);
+            this.ftueActive = true;
+            this.ftueStepIndex = 0;
+        } else {
+            this.ftueActive = false;
+            this.ftueStepIndex = 0;
+            const { categoryCards, wordCards, categories } = LevelLoader.buildCardsForLevel(level);
+            this.association.initialize(categories);
+            this.categories.reset();
 
-        const cols: string[][] = [[], [], [], []];
-        const drawIds: string[] = [];
+            allCards = [...categoryCards, ...wordCards];
+            this.deck.registerCards(allCards);
 
-        // Place first 2 category cards face-up in tableau cols 0 & 1 so player can start immediately
-        const initialCatsOnBoard = Math.min(2, shuffledCats.length);
-        const remainingCats = shuffledCats.slice(initialCatsOnBoard);
-        const pool = [...remainingCats, ...shuffledWords];
+            // Deterministic fair deal across 4 tableau columns + draw pile
+            const shuffledCats = this.deck.shuffleSeeded(categoryCards, levelNum * 17 + 3);
+            const shuffledWords = this.deck.shuffleSeeded(wordCards, levelNum * 31 + 7);
 
-        // Exact staircase tableau deal matching Screenshot 2:
-        // Col 0: 4 backs + face-up, Col 1: 3 backs + face-up, Col 2: 2 backs + face-up, Col 3: 1 back + face-up.
-        const dealtPool = this.deck.shuffleSeeded(pool, levelNum * 53 + 11);
-        const staircaseDownCounts = levelNum >= 2 ? [4, 3, 2, 1] : [3, 2, 2, 1];
-        for (let c = 0; c < 4; c++) {
-            const downCount = staircaseDownCounts[c];
-            for (let d = 0; d < downCount; d++) {
-                const next = dealtPool.pop();
-                if (next) {
-                    next.faceUp = false;
-                    cols[c].push(next.id);
+            const cols: string[][] = [[], [], [], []];
+            const drawIds: string[] = [];
+
+            const initialCatsOnBoard = Math.min(2, shuffledCats.length);
+            const remainingCats = shuffledCats.slice(initialCatsOnBoard);
+            const pool = [...remainingCats, ...shuffledWords];
+
+            const dealtPool = this.deck.shuffleSeeded(pool, levelNum * 53 + 11);
+            const staircaseDownCounts = levelNum >= 2 ? [4, 3, 2, 1] : [3, 2, 2, 1];
+            for (let c = 0; c < 4; c++) {
+                const downCount = staircaseDownCounts[c];
+                for (let d = 0; d < downCount; d++) {
+                    const next = dealtPool.pop();
+                    if (next) {
+                        next.faceUp = false;
+                        cols[c].push(next.id);
+                    }
+                }
+                if (c < initialCatsOnBoard) {
+                    const catCard = shuffledCats[c];
+                    catCard.faceUp = true;
+                    cols[c].push(catCard.id);
+                } else {
+                    const top = dealtPool.pop();
+                    if (top) {
+                        top.faceUp = true;
+                        cols[c].push(top.id);
+                    }
                 }
             }
-            if (c < initialCatsOnBoard) {
-                const catCard = shuffledCats[c];
-                catCard.faceUp = true;
-                cols[c].push(catCard.id);
-            } else {
-                const top = dealtPool.pop();
-                if (top) {
-                    top.faceUp = true;
-                    cols[c].push(top.id);
-                }
+
+            while (dealtPool.length > 0) {
+                const card = dealtPool.pop()!;
+                card.faceUp = false;
+                drawIds.push(card.id);
             }
-        }
 
-        // Remaining cards go into draw pile
-        while (dealtPool.length > 0) {
-            const card = dealtPool.pop()!;
-            card.faceUp = false;
-            drawIds.push(card.id);
+            this.columns.reset(cols);
+            this.drawPile.reset(drawIds, []);
         }
-
-        this.columns.reset(cols);
-        this.drawPile.reset(drawIds, []);
 
         // Create card visual nodes
         for (const cardData of allCards) {
@@ -219,8 +245,21 @@ export class BoardManager extends Component {
         this.refreshAllVisuals();
         this.updateHUD();
 
-        // Keep Level 1 clean with no overlapping tutorial sentence above the draw pile.
-        this.tutorial.hide();
+        if (levelNum === 1) {
+            this.uiManager.setMovesInfinite(true);
+            this.uiManager.setSettingsButtonVisible(false);
+            this.uiManager.setBottomControlsVisible(false);
+            this.scheduleOnce(() => {
+                if (this.isValid && this.ftueActive) {
+                    this.showCurrentFTUEStep();
+                }
+            }, 0.25);
+        } else {
+            this.uiManager.setMovesInfinite(false);
+            this.uiManager.setSettingsButtonVisible(true);
+            this.uiManager.setBottomControlsVisible(true);
+            this.tutorial.hide();
+        }
     }
 
     public triggerUndo(): void {
@@ -569,6 +608,22 @@ export class BoardManager extends Component {
             return null;
         }
         if (card.zone === 'tableau') {
+            // During multi-card FTUE stack steps (Step 5 = 3 cards, Step 9 = 4 cards),
+            // grabbing ANY card in the guided stack lifts & drags ALL cards in the stack together!
+            const ftueStep = this.ftueActive ? this.getCurrentFTUEStep() : null;
+            if (ftueStep && ftueStep.stackBadge && ftueStep.stackBadge > 1 && ftueStep.sourceCardId) {
+                const col = this.columns.getColumn(card.zoneIndex);
+                const srcIdx = col.indexOf(ftueStep.sourceCardId);
+                const grabIdx = col.indexOf(card.data.id);
+                if (srcIdx >= 0 && grabIdx >= srcIdx) {
+                    const fullStack = col.slice(srcIdx);
+                    const datas = fullStack.map((id) => this.deck.getCard(id)).filter((d): d is CardData => !!d);
+                    if (this.association.isMovableStack(datas)) {
+                        return fullStack;
+                    }
+                }
+            }
+
             const stack = this.columns.getStackFromCard(card.zoneIndex, card.data.id);
             const datas = stack.map((id) => this.deck.getCard(id)).filter((d): d is CardData => !!d);
             return this.association.isMovableStack(datas) ? stack : null;
@@ -582,7 +637,17 @@ export class BoardManager extends Component {
     private onDrawPileTapped(): void {
         if (this.isBusy) return;
         this.clearHints();
-        this.tutorial.hide();
+
+        if (this.ftueActive) {
+            const step = this.getCurrentFTUEStep();
+            if (step && step.mode !== 'tap_draw') {
+                SoundManager.playCardShake();
+                return;
+            }
+            this.tutorial.hideHand();
+        } else {
+            this.tutorial.hide();
+        }
 
         // Capture old waste card positions BEFORE mutating/refreshing so they glide smoothly instead of snapping!
         const prevWastePositions = new Map<string, Vec3>();
@@ -676,6 +741,15 @@ export class BoardManager extends Component {
                         drawnNode.setPosition(newestTargetX, this.layout.wastePileY, 0);
                         drawnComp.homePos.set(newestTargetX, this.layout.wastePileY, 0);
                         this.isBusy = false;
+
+                        if (this.ftueActive) {
+                            const cur = this.getCurrentFTUEStep();
+                            if (cur && (cur.mode === 'tap_draw' || cur.mode === 'wait_reveal')) {
+                                // Skip directly past wait_reveal (Step 7) to Step 8 (Sky -> Slot 2)
+                                this.ftueStepIndex = 7;
+                                this.showCurrentFTUEStep();
+                            }
+                        }
                     }
                 );
             }
@@ -724,6 +798,10 @@ export class BoardManager extends Component {
      * they overlap halfway or more over a valid category slot or tableau target.
      */
     private handleStackDragging(card: Card, stackIds: string[], worldPos: Vec3): void {
+        // Stop FTUE hand nudge & ghost stack immediately as soon as player starts dragging
+        if (this.ftueActive) {
+            this.tutorial.hideHand();
+        }
         const ut = this.cardLayer.getComponent(UITransform);
         const localPos = ut ? ut.convertToNodeSpaceAR(worldPos) : worldPos;
         let isOverValidTarget = false;
@@ -765,17 +843,37 @@ export class BoardManager extends Component {
         this.clearHints();
         const ut = this.cardLayer.getComponent(UITransform);
         const localPos = ut ? ut.convertToNodeSpaceAR(worldPos) : worldPos;
+        const ftueStep = this.ftueActive ? this.getCurrentFTUEStep() : null;
+
+        // Hide hand temporarily while player drops; re-show if drop is invalid
+        if (this.ftueActive) {
+            this.tutorial.hideHand();
+        }
 
         // Check category slots first
         for (let i = 0; i < this.categorySlotNodes.length; i++) {
             const slotPos = this.categorySlotNodes[i].position;
             if (Math.hypot(localPos.x - slotPos.x, localPos.y - slotPos.y) < this.layout.cardWidth * 0.65) {
+                if (ftueStep) {
+                    const matchesSource =
+                        !!ftueStep.sourceCardId &&
+                        (ftueStep.sourceCardId === card.data.id || stackIds.indexOf(ftueStep.sourceCardId) !== -1);
+                    if (
+                        ftueStep.mode !== 'drag_to_slot' ||
+                        !matchesSource ||
+                        ftueStep.targetSlotIndex !== i
+                    ) {
+                        this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
+                        return false;
+                    }
+                }
                 const res = this.validator.canPlaceOnCategorySlot(stackIds, i);
                 if (res.valid) {
                     this.executeMoveToCategory(card, stackIds, i);
                     return true;
                 }
                 this.uiManager.showToast(res.reason ?? 'Invalid move');
+                if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
                 return false;
             }
         }
@@ -785,6 +883,25 @@ export class BoardManager extends Component {
         for (let c = 0; c < this.tableauSlotNodes.length; c++) {
             const colX = this.getColumnX(c);
             if (Math.abs(localPos.x - colX) < this.layout.cardWidth * 0.6 && localPos.y < this.layout.categoryRowY - 140) {
+                if (ftueStep) {
+                    const colArr = this.columns.getColumn(c);
+                    const topId = colArr.length > 0 ? colArr[colArr.length - 1] : null;
+                    const matchesSource =
+                        !!ftueStep.sourceCardId &&
+                        (ftueStep.sourceCardId === card.data.id || stackIds.indexOf(ftueStep.sourceCardId) !== -1);
+                    const validCardStep =
+                        ftueStep.mode === 'drag_to_card' &&
+                        matchesSource &&
+                        ftueStep.targetCardId === topId;
+                    const validEmptyStep =
+                        ftueStep.mode === 'drag_to_empty_col' &&
+                        matchesSource &&
+                        colArr.length === 0;
+                    if (!validCardStep && !validEmptyStep) {
+                        this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
+                        return false;
+                    }
+                }
                 const res = this.validator.canPlaceOnTableauColumn(stackIds, c, srcCol);
                 if (res.valid) {
                     this.executeMoveToTableau(card, stackIds, c);
@@ -793,17 +910,23 @@ export class BoardManager extends Component {
                 if (c !== srcCol) {
                     this.uiManager.showToast(res.reason ?? 'Cannot stack here');
                 }
+                if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
                 return false;
             }
         }
 
+        if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.35);
         return false;
     }
 
     private executeMoveToCategory(card: Card, stackIds: string[], slotIndex: number): void {
         this.undoManager.pushSnapshot(this.captureSnapshot());
         this.moves++;
-        this.tutorial.hide();
+        if (this.ftueActive) {
+            this.tutorial.hideHand();
+        } else {
+            this.tutorial.hide();
+        }
 
         let revealedCard: CardData | null = null;
         if (card.zone === 'tableau') {
@@ -822,7 +945,6 @@ export class BoardManager extends Component {
                 const req = this.association.getRequiredCount(card.data.categoryId);
                 this.categories.activateCategory(slotIndex, card.data.categoryId, card.data.categoryName, req);
                 SoundManager.playCategoryMatch(0.25);
-                this.uiManager.showToast(`${card.data.categoryName} activated!`, 1.2);
             } else {
                 for (const id of stackIds) {
                     if (this.categories.addWordToSlot(slotIndex, id)) {
@@ -877,14 +999,36 @@ export class BoardManager extends Component {
             if (completedSlot) {
                 this.handleCategoryCompleted(slotIndex);
             }
+
+            if (this.ftueActive) {
+                this.advanceFTUEStep();
+            }
         };
 
-        if (slotNode && cardNode) {
+        const movingNodes = stackIds
+            .map((id) => this.cardNodes.get(id))
+            .filter((n): n is Node => !!n && n.isValid);
+
+        if (slotNode && movingNodes.length > 0) {
             this.isBusy = true;
-            cardNode.setSiblingIndex(this.cardLayer.children.length - 1);
-            this.animator.place(cardNode, slotNode.position.x, slotNode.position.y, () => {
-                this.isBusy = false;
-                commit();
+            const targetX = slotNode.position.x;
+            const targetY = slotNode.position.y;
+            let remaining = movingNodes.length;
+
+            // Animate EVERY card in the stack together into the category slot (no leftover hanging cards!)
+            movingNodes.forEach((n, idx) => {
+                n.setSiblingIndex(this.cardLayer.children.length - 1);
+                this.animator.place(n, targetX, targetY, () => {
+                    // Hide trailing cards immediately on arrival; commit() reveals the updated category card
+                    if (idx < movingNodes.length - 1) {
+                        n.active = false;
+                    }
+                    remaining--;
+                    if (remaining <= 0) {
+                        this.isBusy = false;
+                        commit();
+                    }
+                });
             });
         } else {
             commit();
@@ -894,7 +1038,11 @@ export class BoardManager extends Component {
     private executeMoveToTableau(card: Card, stackIds: string[], targetCol: number): void {
         this.undoManager.pushSnapshot(this.captureSnapshot());
         this.moves++;
-        this.tutorial.hide();
+        if (this.ftueActive) {
+            this.tutorial.hideHand();
+        } else {
+            this.tutorial.hide();
+        }
 
         let revealedCard: CardData | null = null;
         if (card.zone === 'tableau') {
@@ -928,6 +1076,10 @@ export class BoardManager extends Component {
         for (const id of stackIds) {
             const n = this.cardNodes.get(id);
             if (n) this.animator.categoryPulse(n);
+        }
+
+        if (this.ftueActive) {
+            this.advanceFTUEStep();
         }
     }
 
@@ -1177,12 +1329,123 @@ export class BoardManager extends Component {
 
     private updateHUD(): void {
         this.uiManager.setLevel(this.currentLevelNumber);
-        this.uiManager.setMoves(this.moves);
+        if (this.currentLevelNumber === 1) {
+            this.uiManager.setMovesInfinite(true);
+        } else {
+            this.uiManager.setMoves(this.moves);
+        }
         this.uiManager.setUndoCount(this.undoManager.getCount());
         this.uiManager.setProgress(
             this.categories.getCompletedCount(),
             this.association.getTotalCategoryCount()
         );
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 1 FTUE (Steps 1–12) Guided Flow
+    // -------------------------------------------------------------------------
+
+    private getCurrentFTUEStep(): FTUEStepDef | null {
+        if (!this.ftueActive) return null;
+        return FTUE_STEPS[this.ftueStepIndex] ?? null;
+    }
+
+    private advanceFTUEStep(): void {
+        if (!this.ftueActive) return;
+        this.ftueStepIndex++;
+        if (this.ftueStepIndex >= FTUE_STEPS.length) {
+            this.ftueActive = false;
+            this.tutorial.hideHand();
+            this.updateHUD();
+            return;
+        }
+        // Small delay so card placement/flip animations finish cleanly before next nudge
+        this.scheduleOnce(() => {
+            if (this.isValid && this.ftueActive) {
+                this.showCurrentFTUEStep();
+            }
+        }, 0.42);
+    }
+
+    private showCurrentFTUEStep(): void {
+        const step = this.getCurrentFTUEStep();
+        if (!step) return;
+
+        this.tutorial.showTip(step.banner);
+
+        if (step.mode === 'complete') {
+            // Unlock free play, hide hand nudge, KEEP final banner & ∞ & hidden icons until Level 1 clears!
+            this.tutorial.hideHand();
+            this.ftueActive = false;
+            this.updateHUD();
+            return;
+        }
+
+        if (step.mode === 'tap_draw') {
+            const drawPos = new Vec3(this.layout.drawPileX, this.layout.drawPileY - 30, 0);
+            this.tutorial.showTapHand(drawPos);
+            return;
+        }
+
+        if (step.mode === 'wait_reveal') {
+            this.tutorial.hideHand();
+            return;
+        }
+
+        const srcNode = step.sourceCardId ? this.cardNodes.get(step.sourceCardId) : null;
+        if (!srcNode) return;
+        const fromPos = new Vec3(srcNode.position.x, srcNode.position.y, 0);
+
+        let toPos: Vec3 | null = null;
+        if (step.mode === 'drag_to_slot' && step.targetSlotIndex !== undefined) {
+            const slotNode = this.categorySlotNodes[step.targetSlotIndex];
+            if (slotNode) {
+                toPos = new Vec3(slotNode.position.x, slotNode.position.y, 0);
+            }
+        } else if (step.mode === 'drag_to_card' && step.targetCardId) {
+            const dstNode = this.cardNodes.get(step.targetCardId);
+            if (dstNode) {
+                toPos = new Vec3(dstNode.position.x, dstNode.position.y - 30, 0);
+            }
+        } else if (step.mode === 'drag_to_empty_col' && step.targetColIndex !== undefined) {
+            const colNode = this.tableauSlotNodes[step.targetColIndex];
+            if (colNode) {
+                toPos = new Vec3(colNode.position.x, this.layout.tableauTopY, 0);
+            }
+        }
+
+        if (toPos) {
+            const srcComp = step.sourceCardId ? this.cardComps.get(step.sourceCardId) : null;
+            let frontData = srcComp?.data;
+            let ghostFrom = fromPos;
+            let stackCount = step.stackBadge;
+
+            // For multi-card stacks (Steps 5 & 9), show the TOP card (e.g. "Airplane") on the front
+            // of the ghost stack with the remaining stack cards peeking cleanly behind it!
+            if (srcComp && srcComp.zone === 'tableau') {
+                const col = this.columns.getColumn(srcComp.zoneIndex);
+                const idx = col.indexOf(srcComp.data.id);
+                if (idx >= 0 && idx < col.length - 1) {
+                    const topId = col[col.length - 1];
+                    const topComp = this.cardComps.get(topId);
+                    const topNode = this.cardNodes.get(topId);
+                    if (topComp && topNode) {
+                        frontData = topComp.data;
+                        ghostFrom = new Vec3(topNode.position.x, topNode.position.y, 0);
+                        stackCount = col.length - idx;
+                    }
+                }
+            }
+
+            this.tutorial.showDragHand(
+                ghostFrom,
+                toPos,
+                stackCount,
+                frontData,
+                this.layout.cardWidth,
+                this.layout.cardHeight
+            );
+        }
     }
 
     private captureSnapshot(): GameSnapshot {

@@ -16,7 +16,7 @@ export class Level1Builder {
         this.cachedFile = data;
 
         uiManager.buildHUD(canvas, 1440, 3200);
-        tutorial.init(canvas, 1080);
+        tutorial.init(canvas, -1180);
         boardManager.initialize(uiManager, tutorial);
 
         uiManager.onHintClicked = () => boardManager.triggerHint();
