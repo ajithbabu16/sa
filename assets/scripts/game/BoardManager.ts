@@ -16,6 +16,7 @@ import { MoveValidator } from './MoveValidator';
 import { SoundManager } from './SoundManager';
 import { TutorialManager } from './TutorialManager';
 import { UndoManager } from './UndoManager';
+import { CardFeedbackAnimator } from '../ui/CardFeedbackAnimator';
 
 const { ccclass } = _decorator;
 
@@ -40,6 +41,7 @@ export class BoardManager extends Component {
     private uiManager!: GameUIManager;
     private tutorial!: TutorialManager;
     private animator!: CardPlacementAnimator;
+    private feedbackAnimator!: CardFeedbackAnimator;
 
     private cardNodes: Map<string, Node> = new Map();
     private cardComps: Map<string, Card> = new Map();
@@ -133,6 +135,8 @@ export class BoardManager extends Component {
 
         this.buildStaticSlots();
         this.tutorial.initHandOverlay(this.overlayLayer);
+        this.feedbackAnimator = this.getComponent(CardFeedbackAnimator) ?? this.addComponent(CardFeedbackAnimator);
+        this.feedbackAnimator.initialize(this.overlayLayer);
     }
 
     public startLevel(level: LevelJson): void {
@@ -142,6 +146,7 @@ export class BoardManager extends Component {
         this.isBusy = false;
         this.clearHints();
         this.undoManager.clear();
+        this.feedbackAnimator?.resetForNewLevel();
 
         // Clear existing card nodes (preserve drawCountBadgeNode inside cardLayer!)
         const badgeRef = this.drawCountBadgeNode;
@@ -608,19 +613,33 @@ export class BoardManager extends Component {
             return null;
         }
         if (card.zone === 'tableau') {
-            // During multi-card FTUE stack steps (Step 5 = 3 cards, Step 9 = 4 cards),
-            // grabbing ANY card in the guided stack lifts & drags ALL cards in the stack together!
-            const ftueStep = this.ftueActive ? this.getCurrentFTUEStep() : null;
-            if (ftueStep && ftueStep.stackBadge && ftueStep.stackBadge > 1 && ftueStep.sourceCardId) {
-                const col = this.columns.getColumn(card.zoneIndex);
-                const srcIdx = col.indexOf(ftueStep.sourceCardId);
-                const grabIdx = col.indexOf(card.data.id);
-                if (srcIdx >= 0 && grabIdx >= srcIdx) {
-                    const fullStack = col.slice(srcIdx);
-                    const datas = fullStack.map((id) => this.deck.getCard(id)).filter((d): d is CardData => !!d);
-                    if (this.association.isMovableStack(datas)) {
-                        return fullStack;
+            const col = this.columns.getColumn(card.zoneIndex);
+            const grabIdx = col.indexOf(card.data.id);
+            if (grabIdx < 0) {
+                return null;
+            }
+
+            // If grabbing a face-up word card that belongs to a consecutive same-category
+            // face-up stack (e.g. Pig stacked on Sheep), lift the ENTIRE matching stack together!
+            if (card.data.type === 'word') {
+                let startIdx = grabIdx;
+                while (startIdx > 0) {
+                    const prevData = this.deck.getCard(col[startIdx - 1]);
+                    if (
+                        prevData &&
+                        prevData.faceUp &&
+                        prevData.type === 'word' &&
+                        prevData.categoryId === card.data.categoryId
+                    ) {
+                        startIdx--;
+                    } else {
+                        break;
                     }
+                }
+                const fullStack = col.slice(startIdx);
+                const datas = fullStack.map((id) => this.deck.getCard(id)).filter((d): d is CardData => !!d);
+                if (this.association.isMovableStack(datas)) {
+                    return fullStack;
                 }
             }
 
@@ -998,6 +1017,8 @@ export class BoardManager extends Component {
 
             if (completedSlot) {
                 this.handleCategoryCompleted(slotIndex);
+            } else if (slotNode) {
+                this.feedbackAnimator?.playCardPlacement(slotNode.position);
             }
 
             if (this.ftueActive) {
@@ -1072,10 +1093,14 @@ export class BoardManager extends Component {
         }
         this.updateHUD();
 
-        // Subtle snap pulse on placed cards
+        // Subtle snap pulse on placed cards + crisp 3D placement emoji pop
         for (const id of stackIds) {
             const n = this.cardNodes.get(id);
             if (n) this.animator.categoryPulse(n);
+        }
+        const topPlacedNode = this.cardNodes.get(stackIds[stackIds.length - 1]);
+        if (topPlacedNode) {
+            this.feedbackAnimator?.playCardPlacement(topPlacedNode.position);
         }
 
         if (this.ftueActive) {
@@ -1088,6 +1113,9 @@ export class BoardManager extends Component {
         if (!slot) return;
         const slotNode = this.categorySlotNodes[slotIndex];
         this.uiManager.showToast(`${slot.categoryName} completed!`, 1.6);
+        if (slot.categoryId && slotNode) {
+            this.feedbackAnimator?.playCategoryComplete(slot.categoryId, slotNode.position);
+        }
 
         tween(slotNode)
             .to(0.14, { scale: new Vec3(1.12, 1.12, 1) })
