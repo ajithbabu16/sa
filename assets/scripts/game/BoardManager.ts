@@ -307,7 +307,10 @@ export class BoardManager extends Component {
             this.drawCountLabel.string = String(prevDrawCount);
         }
 
-        // 3. Play smooth reverse animations for every card that moved or flipped
+        // 3. Play smooth reverse animations with deterministic Z-order:
+        //    - Flipping tableau cards stay BELOW returning moving cards
+        //    - Moving/returning cards ALWAYS stay on TOP
+        //    - Every tween is stopped & scale/angle normalized before starting (zero stuck flips!)
         let pendingAnims = 0;
         let finishedSync = false;
         const syncWhenDone = () => {
@@ -324,6 +327,9 @@ export class BoardManager extends Component {
             }
         };
 
+        const flipAnims: Array<{ node: Node; comp: Card; prevPos: Vec3; targetPos: Vec3 }> = [];
+        const moveAnims: Array<{ node: Node; comp: Card; prevPos: Vec3; targetPos: Vec3 }> = [];
+
         this.cardNodes.forEach((node, id) => {
             const comp = this.cardComps.get(id);
             if (!node.active || !comp) return;
@@ -339,76 +345,101 @@ export class BoardManager extends Component {
 
             if (dist < 4 && !faceChanged) return;
 
-            pendingAnims++;
-            node.setPosition(prevPos);
-
             if (faceChanged && prevFace === true && comp.data.faceUp === false) {
-                if (comp.zone === 'draw') {
-                    // Draw pile card returning from waste: keep next card-back stationary underneath
-                    // and lift the returning card cleanly on top!
-                    const drawIds = this.drawPile.getDrawPile();
-                    if (drawIds.length >= 2) {
-                        const underId = drawIds[drawIds.length - 2];
-                        const underNode = this.cardNodes.get(underId);
-                        const underComp = this.cardComps.get(underId);
-                        if (underNode && underComp) {
-                            underNode.active = true;
-                            underComp.zone = 'draw';
-                            underComp.data.faceUp = false;
-                            underComp.refreshVisual(undefined, undefined, false);
-                            underNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
-                            underNode.setSiblingIndex(0);
-                        }
-                    }
-                    node.setSiblingIndex(this.cardLayer.children.length - 1);
-                    comp.data.faceUp = true;
-                    comp.refreshVisual(undefined, undefined, false);
-                    this.animator.drawFlipToWaste(
-                        node,
-                        prevPos.x,
-                        prevPos.y,
-                        targetPos.x,
-                        targetPos.y,
-                        () => {
-                            comp.data.faceUp = false;
-                            comp.refreshVisual(undefined, undefined, false);
-                        },
-                        () => {
-                            node.setScale(1, 1, 1);
-                            node.angle = 0;
-                            node.setPosition(targetPos);
-                            finishOne();
-                        }
-                    );
-                } else {
-                    // Tableau card underneath flipping back face-down:
-                    // KEEP ITS LOWER Z-ORDER (do NOT lift above returning card like Fishing!)
-                    comp.data.faceUp = true;
-                    comp.refreshVisual(undefined, undefined, false);
-                    this.animator.flipReveal(
-                        node,
-                        () => {
-                            comp.data.faceUp = false;
-                            comp.refreshVisual(undefined, undefined, false);
-                        },
-                        () => {
-                            node.setScale(1, 1, 1);
-                            node.angle = 0;
-                            node.setPosition(targetPos);
-                            finishOne();
-                        }
-                    );
-                }
+                flipAnims.push({ node, comp, prevPos, targetPos });
             } else {
-                // Moving/returning card (e.g. Fishing gliding back onto its column): ALWAYS ON TOP!
-                node.setSiblingIndex(this.cardLayer.children.length - 1);
-                this.animator.returnTo(node, targetPos.x, targetPos.y, () => {
-                    node.setScale(1, 1, 1);
-                    node.setPosition(targetPos);
-                    finishOne();
-                });
+                moveAnims.push({ node, comp, prevPos, targetPos });
             }
         });
+
+        // Start underneath flip-back animations FIRST so they render behind returning cards
+        for (const item of flipAnims) {
+            const { node, comp, prevPos, targetPos } = item;
+            pendingAnims++;
+            Tween.stopAllByTarget(node);
+            node.setScale(1, 1, 1);
+            node.angle = 0;
+            node.setPosition(prevPos);
+
+            if (comp.zone === 'draw') {
+                // Draw pile card returning from waste: keep next card-back stationary underneath
+                const drawIds = this.drawPile.getDrawPile();
+                if (drawIds.length >= 2) {
+                    const underId = drawIds[drawIds.length - 2];
+                    const underNode = this.cardNodes.get(underId);
+                    const underComp = this.cardComps.get(underId);
+                    if (underNode && underComp) {
+                        Tween.stopAllByTarget(underNode);
+                        underNode.active = true;
+                        underNode.setScale(1, 1, 1);
+                        underNode.angle = 0;
+                        underComp.zone = 'draw';
+                        underComp.data.faceUp = false;
+                        underComp.refreshVisual(undefined, undefined, false);
+                        underNode.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
+                        underNode.setSiblingIndex(0);
+                    }
+                }
+                if (this.drawBaseBackNode) {
+                    this.drawBaseBackNode.active = true;
+                }
+                node.setSiblingIndex(this.cardLayer.children.length - 1);
+                comp.data.faceUp = true;
+                comp.refreshVisual(undefined, undefined, false);
+                this.animator.drawFlipToWaste(
+                    node,
+                    prevPos.x,
+                    prevPos.y,
+                    targetPos.x,
+                    targetPos.y,
+                    () => {
+                        comp.data.faceUp = false;
+                        comp.refreshVisual(undefined, undefined, false);
+                    },
+                    () => {
+                        node.setScale(1, 1, 1);
+                        node.angle = 0;
+                        node.setPosition(targetPos);
+                        finishOne();
+                    }
+                );
+            } else {
+                // Tableau card underneath flipping back face-down: keep its resting slot & lower z-order!
+                node.setPosition(targetPos);
+                comp.data.faceUp = true;
+                comp.refreshVisual(undefined, undefined, false);
+                this.animator.flipReveal(
+                    node,
+                    () => {
+                        comp.data.faceUp = false;
+                        comp.refreshVisual(undefined, undefined, false);
+                    },
+                    () => {
+                        node.setScale(1, 1, 1);
+                        node.angle = 0;
+                        node.setPosition(targetPos);
+                        finishOne();
+                    }
+                );
+            }
+        }
+
+        // Start returning/moving cards LAST and raised strictly on top (never clipped by flipping card!)
+        for (const item of moveAnims) {
+            const { node, prevPos, targetPos } = item;
+            pendingAnims++;
+            Tween.stopAllByTarget(node);
+            node.setScale(1, 1, 1);
+            node.angle = 0;
+            node.setPosition(prevPos);
+            node.setSiblingIndex(this.cardLayer.children.length - 1);
+            this.animator.returnTo(node, targetPos.x, targetPos.y, () => {
+                node.setScale(1, 1, 1);
+                node.angle = 0;
+                node.setPosition(targetPos);
+                finishOne();
+            });
+        }
 
         if (pendingAnims > 0) {
             this.isBusy = true;

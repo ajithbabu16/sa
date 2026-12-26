@@ -167,107 +167,74 @@ export class HomeScreenOverlay extends Component {
         }
 
         this.isCoinAnimPlaying = true;
-        // Hold HUD counter at previous balance until the final coin arrives
+        // Hold HUD counter at previous balance so player sees it tick up per hit
         this.syncCoins(previousBalance);
 
-        // Exact reference origin: horizontally centered, below HomeLogo, above Level X CTA (~35% from bottom)
+        // Centered below HomeLogo, cleanly above the green Level X CTA
         const originX = 0;
-        const originY = -495;
-        // Coin icon sits at (-82, 0) inside CoinHUD at (520, 1320) -> (438, 1320)
-        const targetX = this.coinHUDRoot ? this.coinHUDRoot.position.x - 82 : 438;
-        const targetY = this.coinHUDRoot ? this.coinHUDRoot.position.y : 1320;
+        const originY = -420;
+        // Read exact center of the actual CoinIcon child node inside the top-right CoinHUD
+        const homeUI = this.node.getComponent(UITransform)!;
+        const coinIconNode = this.coinHUDRoot?.getChildByName('CoinIcon');
+        const targetPos = coinIconNode
+            ? homeUI.convertToNodeSpaceAR(coinIconNode.worldPosition)
+            : new Vec3(438, 1320, 0);
+        const targetX = targetPos.x;
+        const targetY = targetPos.y;
+        const finalBalance = previousBalance + amount;
 
         const coinSF = resources.get('ui/hud/CCoin/spriteFrame', SpriteFrame);
         const sparkleSF = resources.get('ui/feedback/gold_sparkle/spriteFrame', SpriteFrame);
-        const glowSF = resources.get('ui/feedback/gold_glow_ring/spriteFrame', SpriteFrame);
 
-        // Golden radial glow behind the coin pile origin
-        if (glowSF) {
-            const burstRing = new Node('CoinLaunchGlow');
-            burstRing.layer = Layers.Enum.UI_2D;
-            burstRing.setPosition(originX, originY, 9);
-            burstRing.addComponent(UITransform).setContentSize(300, 300);
-            const gSp = burstRing.addComponent(Sprite);
-            gSp.sizeMode = Sprite.SizeMode.CUSTOM;
-            gSp.spriteFrame = glowSF;
-            const gOp = burstRing.addComponent(UIOpacity);
-            gOp.opacity = 210;
-            burstRing.setScale(0.35, 0.35, 1);
-            this.node.addChild(burstRing);
-            this.activeFxNodes.push(burstRing);
-
-            tween(burstRing)
-                .to(0.55, { scale: new Vec3(1.38, 1.38, 1), angle: 30 }, { easing: 'quadOut' })
-                .call(() => {
-                    if (burstRing.isValid) burstRing.destroy();
-                })
-                .start();
-            tween(gOp)
-                .delay(0.18)
-                .to(0.38, { opacity: 0 }, { easing: 'sineIn' })
-                .start();
-        }
-
-        // Bold "+5" golden label beside/above the pile — holds clearly, drifts up, fades out cleanly
+        // Floating "+AMOUNT" golden label cleanly ABOVE the burst (exact Shop style!)
         const plusNode = new Node('CoinRewardFloatText');
         plusNode.layer = Layers.Enum.UI_2D;
-        plusNode.setPosition(originX - 2, originY + 28, 14);
-        plusNode.addComponent(UITransform).setContentSize(300, 116);
+        plusNode.setPosition(originX, originY + 150, 16);
+        plusNode.addComponent(UITransform).setContentSize(360, 120);
         const plusOp = plusNode.addComponent(UIOpacity);
         plusOp.opacity = 255;
         const plusLbl = plusNode.addComponent(Label);
         plusLbl.string = `+${Math.floor(amount)}`;
-        plusLbl.fontSize = 86;
+        plusLbl.fontSize = 84;
         plusLbl.lineHeight = 96;
         plusLbl.isBold = true;
         plusLbl.color = new Color(255, 240, 86, 255);
         plusLbl.enableOutline = true;
         plusLbl.outlineColor = new Color(92, 40, 4, 255);
         plusLbl.outlineWidth = 7;
-        plusLbl.enableShadow = true;
-        plusLbl.shadowColor = new Color(36, 16, 2, 200);
-        plusLbl.shadowOffset.set(0, -6);
         plusLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         plusLbl.verticalAlign = Label.VerticalAlign.CENTER;
         this.node.addChild(plusNode);
         this.activeFxNodes.push(plusNode);
 
-        plusNode.setScale(0.75, 0.75, 1);
+        plusNode.setScale(0.55, 0.55, 1);
         tween(plusNode)
-            .to(0.16, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'backOut' })
+            .to(0.18, { scale: new Vec3(1.16, 1.16, 1) }, { easing: 'backOut' })
             .to(0.12, { scale: new Vec3(1.0, 1.0, 1) }, { easing: 'sineOut' })
             .start();
-
         tween(plusNode)
-            .to(1.25, { position: new Vec3(originX - 2, originY + 175, 14) }, { easing: 'quadOut' })
+            .to(1.25, { position: new Vec3(originX, originY + 280, 16) }, { easing: 'quadOut' })
             .start();
-
         tween(plusOp)
-            .delay(1.05)
-            .to(0.28, { opacity: 0 }, { easing: 'sineIn' })
+            .delay(0.95)
+            .to(0.32, { opacity: 0 }, { easing: 'sineIn' })
             .call(() => {
                 if (plusNode.isValid) plusNode.destroy();
             })
             .start();
 
-        // Spawn exact reward coin count for small rewards (e.g. +5 -> exactly 5 coins!)
+        // Exact ShopCoinRewardFlow parameters: single unified smooth Bezier ribbon + 3D cosine flip!
         const coinCount = Math.min(12, Math.max(1, Math.floor(amount)));
-        const pileRadius = 56;
-        const pileHold = 0.32;
-        const flightStagger = 0.085;
+        const burstRadius = 86;
+        const stagger = 0.055;
         const flightDuration = 0.62;
         let arrived = 0;
 
-        // Shared smooth quadratic Bezier control point matching reference arc
-        const controlX = (originX + targetX) * 0.5 + 42;
-        const controlY = Math.max(originY, targetY) + 135;
-
-        // Stage A: coins pop into a loose pile below the logo
         for (let i = 0; i < coinCount; i++) {
             const coin = new Node(`FlyingCoin_${i}`);
             coin.layer = Layers.Enum.UI_2D;
             coin.setPosition(originX, originY, 10 + i * 0.01);
-            coin.addComponent(UITransform).setContentSize(112, 112);
+            coin.addComponent(UITransform).setContentSize(110, 110);
             const sp = coin.addComponent(Sprite);
             sp.sizeMode = Sprite.SizeMode.CUSTOM;
             if (coinSF) {
@@ -277,31 +244,31 @@ export class HomeScreenOverlay extends Component {
                     if (!err && sf && sp.isValid) sp.spriteFrame = sf;
                 });
             }
-            coin.setScale(0.30, 0.30, 1);
+            coin.setScale(0.38, 0.38, 1);
             this.node.addChild(coin);
             this.activeFxNodes.push(coin);
 
-            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.34;
-            const radius = pileRadius * (0.42 + Math.random() * 0.58);
-            const pileX = originX + Math.cos(angle) * radius;
-            const pileY = originY + Math.sin(angle) * (radius * 0.85);
-            const popDelay = i * 0.025;
+            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.24;
+            const r = burstRadius * (0.45 + Math.random() * 0.45);
+            const burstX = originX + Math.cos(angle) * r;
+            const burstY = originY + Math.sin(angle) * r;
+            // Single unified graceful Bezier ribbon (never splits into 2 paths!)
+            const controlX = (originX + targetX) * 0.5 + 34 + (Math.random() - 0.5) * 18;
+            const controlY = (originY + targetY) * 0.5 + 140;
 
-            const flightState = { t: 0, lastTrail: 0 };
+            const flightState = { t: 0 };
             const flipState = { phase: i * 0.7 };
 
             tween(coin)
-                .delay(popDelay)
-                .to(0.22, { position: new Vec3(pileX, pileY, 10), scale: new Vec3(0.92, 0.92, 1) }, { easing: 'backOut' })
-                .delay(pileHold + i * flightStagger)
+                .delay(i * stagger)
+                .to(0.20, { position: new Vec3(burstX, burstY, 10), scale: new Vec3(0.95, 0.95, 1) }, { easing: 'backOut' })
+                .delay(0.16)
                 .call(() => {
-                    // Stage B: staggered curved flight with 3D coin flip into HUD
                     tween(flipState)
                         .to(flightDuration, { phase: flipState.phase + 9.5 }, {
                             onUpdate: () => {
                                 if (!coin.isValid) return;
-                                const u = flightState.t;
-                                const baseSc = 0.92 - 0.46 * u;
+                                const baseSc = 0.95 - 0.48 * flightState.t;
                                 const flipX = Math.max(0.22, Math.abs(Math.cos(flipState.phase)));
                                 coin.setScale(baseSc * flipX, baseSc, 1);
                             },
@@ -315,32 +282,28 @@ export class HomeScreenOverlay extends Component {
                                 if (!coin.isValid) return;
                                 const u = flightState.t;
                                 const inv = 1 - u;
-                                const x = inv * inv * pileX + 2 * inv * u * controlX + u * u * targetX;
-                                const y = inv * inv * pileY + 2 * inv * u * controlY + u * u * targetY;
+                                const x = inv * inv * burstX + 2 * inv * u * controlX + u * u * targetX;
+                                const y = inv * inv * burstY + 2 * inv * u * controlY + u * u * targetY;
                                 coin.setPosition(x, y, 10);
                                 coin.angle = 360 * u * (i % 2 === 0 ? 1 : -1);
-
-                                if (sparkleSF && u - flightState.lastTrail >= 0.25 && u < 0.88) {
-                                    flightState.lastTrail = u;
-                                    this.spawnTrailSparkle(x, y, sparkleSF);
-                                }
                             },
                         })
                         .call(() => {
                             Tween.stopAllByTarget(flipState);
                             if (coin.isValid) coin.destroy();
                             arrived++;
-                            // Tick Coin HUD counter up on EACH coin hit (0 -> 1 -> 2 -> 3 -> 4 -> 5)
+
                             const displayed = Math.min(
-                                previousBalance + amount,
+                                finalBalance,
                                 previousBalance + Math.round((arrived / coinCount) * amount)
                             );
                             this.syncCoins(displayed);
-                            this.playCoinHudHit(targetX, targetY, sparkleSF, glowSF);
+                            this.playCoinHudHit(targetX, targetY, sparkleSF, null);
                             SoundManager.playCoinHit(arrived / coinCount);
+
                             if (arrived >= coinCount) {
                                 this.isCoinAnimPlaying = false;
-                                this.syncCoins(previousBalance + amount);
+                                this.syncCoins(finalBalance);
                                 onComplete?.();
                             }
                         })

@@ -194,7 +194,6 @@ export class GameController extends Component {
 
             this.victoryUI.onContinueCallback = (nextLvl) => {
                 SaveManager.setCurrentLevel(nextLvl);
-                this.loadLevel(nextLvl);
 
                 // Grant +5 coins immediately in storage (safe even if app closes mid-animation)
                 const prevCoins = SaveManager.getCoins();
@@ -202,11 +201,14 @@ export class GameController extends Component {
                 const newCoins = prevCoins + reward;
                 SaveManager.setCoins(newCoins);
 
-                // Land on Home Screen showing the next level CTA, then play +5 coin collection!
+                // Cover screen solidly with Home FIRST so newly built next-level cards NEVER flash underneath!
                 this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
                 this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
-                this.homeOverlay.show(nextLvl, true);
+                this.homeOverlay.show(nextLvl, false);
                 this.homeOverlay.syncCoins(prevCoins);
+
+                // Now prepare the next level silently behind the opaque Home screen
+                this.loadLevel(nextLvl);
 
                 this.scheduleOnce(() => {
                     if (!this.isValid || !this.homeOverlay.node.active) return;
@@ -214,7 +216,7 @@ export class GameController extends Component {
                         this.uiManager.setCoins(newCoins);
                         this.shopOverlay.syncCoins();
                     });
-                }, 0.22);
+                }, 0.16);
             };
             this.victoryUI.onReplayAllCallback = () => {
                 SaveManager.resetProgress();
