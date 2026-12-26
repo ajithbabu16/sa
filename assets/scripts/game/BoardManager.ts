@@ -61,6 +61,7 @@ export class BoardManager extends Component {
     private currentLevelNumber = 1;
     private moves = 0;
     private isBusy = false;
+    private wasteDragShifted = false;
     private hintedCardIds: string[] = [];
 
     // Level 1 FTUE state (0 = inactive / Levels 2–30)
@@ -936,6 +937,10 @@ export class BoardManager extends Component {
         if (this.ftueActive || this.hintedCardIds.length > 0) {
             this.tutorial.hideHand();
         }
+        // Smoothly shift underneath waste card(s) into the main centered slot while top waste card is dragged!
+        if (card.zone === 'waste' && !this.wasteDragShifted) {
+            this.shiftWasteCardsForDrag(true);
+        }
         const ut = this.cardLayer.getComponent(UITransform);
         const localPos = ut ? ut.convertToNodeSpaceAR(worldPos) : worldPos;
         let isOverValidTarget = false;
@@ -1003,10 +1008,12 @@ export class BoardManager extends Component {
                 }
                 const res = this.validator.canPlaceOnCategorySlot(stackIds, i);
                 if (res.valid) {
+                    this.wasteDragShifted = false;
                     this.executeMoveToCategory(card, stackIds, i);
                     return true;
                 }
                 this.uiManager.showToast(res.reason ?? 'Invalid move');
+                if (card.zone === 'waste' && this.wasteDragShifted) this.shiftWasteCardsForDrag(false);
                 if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
                 return false;
             }
@@ -1038,19 +1045,113 @@ export class BoardManager extends Component {
                 }
                 const res = this.validator.canPlaceOnTableauColumn(stackIds, c, srcCol);
                 if (res.valid) {
+                    this.wasteDragShifted = false;
                     this.executeMoveToTableau(card, stackIds, c);
                     return true;
                 }
                 if (c !== srcCol) {
                     this.uiManager.showToast(res.reason ?? 'Cannot stack here');
                 }
+                if (card.zone === 'waste' && this.wasteDragShifted) this.shiftWasteCardsForDrag(false);
                 if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.25);
                 return false;
             }
         }
 
+        if (card.zone === 'waste' && this.wasteDragShifted) this.shiftWasteCardsForDrag(false);
         if (ftueStep) this.scheduleOnce(() => this.showCurrentFTUEStep(), 0.35);
         return false;
+    }
+
+    /**
+     * Smoothly shifts the underneath waste card(s) into the main centered slot while dragging
+     * the top waste card — and slides them cleanly back to their side-peek strip if dropped back!
+     */
+    private shiftWasteCardsForDrag(draggingTop: boolean): void {
+        const wasteIds = this.drawPile.getWastePile();
+        if (wasteIds.length < 2) {
+            this.wasteDragShifted = false;
+            return;
+        }
+        this.wasteDragShifted = draggingTop;
+
+        const stripStep = 76;
+        const rightMostX = this.layout.drawPileX - 356;
+        const draggedId = wasteIds[wasteIds.length - 1];
+        const draggedNode = this.cardNodes.get(draggedId);
+
+        if (draggingTop) {
+            // Remaining waste cards underneath (exclude the top card being dragged)
+            const remaining = wasteIds.slice(0, wasteIds.length - 1);
+            const visibleCount = Math.min(3, remaining.length);
+            const startIdx = remaining.length - visibleCount;
+            const newTopX = rightMostX - (visibleCount - 1) * stripStep;
+
+            // Hide any older waste cards beyond the 3 visible so 4+ cards NEVER overlap or poke out!
+            for (let i = 0; i < startIdx; i++) {
+                const oldNode = this.cardNodes.get(remaining[i]);
+                if (oldNode) {
+                    Tween.stopAllByTarget(oldNode);
+                    oldNode.active = false;
+                }
+            }
+
+            // Lay out strictly back-to-front (depth 2 -> depth 1 -> depth 0)
+            let sib = 0;
+            for (let i = startIdx; i < remaining.length; i++) {
+                const wId = remaining[i];
+                const node = this.cardNodes.get(wId);
+                const comp = this.cardComps.get(wId);
+                if (!node || !comp) continue;
+
+                const depth = remaining.length - 1 - i; // 0 = newly exposed front, 1 = mid, 2 = back
+                const targetX = newTopX + depth * stripStep;
+                const wasHidden = !node.active;
+                node.active = true;
+                comp.data.faceUp = true;
+                comp.refreshVisual(undefined, undefined, depth > 0);
+                // Place newly uncovered card at its target slot immediately before sliding/resting
+                if (wasHidden) {
+                    node.setPosition(targetX, this.layout.wastePileY, 0);
+                }
+                node.setSiblingIndex(sib++);
+                this.animator.slideWasteCard(node, targetX, this.layout.wastePileY);
+            }
+        } else {
+            // Cancelled/invalid drop: hide cards older than top 3 and restore exact back-to-front peek!
+            const visibleCount = Math.min(3, wasteIds.length);
+            const startIdx = wasteIds.length - visibleCount;
+            const topX = rightMostX - (visibleCount - 1) * stripStep;
+
+            for (let i = 0; i < startIdx; i++) {
+                const oldNode = this.cardNodes.get(wasteIds[i]);
+                if (oldNode) {
+                    Tween.stopAllByTarget(oldNode);
+                    oldNode.active = false;
+                }
+            }
+
+            let sib = 0;
+            for (let i = startIdx; i < wasteIds.length - 1; i++) {
+                const wId = wasteIds[i];
+                const node = this.cardNodes.get(wId);
+                const comp = this.cardComps.get(wId);
+                if (!node || !comp) continue;
+
+                const depth = wasteIds.length - 1 - i; // 1 = mid side-peek, 2 = back side-peek
+                node.active = true;
+                comp.data.faceUp = true;
+                comp.refreshVisual(undefined, undefined, true);
+                node.setSiblingIndex(sib++);
+                const targetX = topX + depth * stripStep;
+                this.animator.slideWasteCard(node, targetX, this.layout.wastePileY);
+            }
+        }
+
+        // Keep the dragged waste card strictly ABOVE every underneath waste card!
+        if (draggedNode && draggedNode.isValid) {
+            draggedNode.setSiblingIndex(this.cardLayer.children.length - 1);
+        }
     }
 
     private executeMoveToCategory(card: Card, stackIds: string[], slotIndex: number): void {

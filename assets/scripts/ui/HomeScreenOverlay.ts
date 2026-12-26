@@ -223,18 +223,20 @@ export class HomeScreenOverlay extends Component {
             })
             .start();
 
-        // Exact ShopCoinRewardFlow parameters: single unified smooth Bezier ribbon + 3D cosine flip!
-        const coinCount = Math.min(12, Math.max(1, Math.floor(amount)));
-        const burstRadius = 86;
-        const stagger = 0.055;
-        const flightDuration = 0.62;
+        // Richer visible coin stream (8 coins for +5 reward, capped at 14) with generous breathing delay
+        const coinCount = Math.min(14, Math.max(8, Math.floor(amount)));
+        const burstRadius = 96;
+        const burstDuration = 0.24;
+        const pileHold = 0.28;
+        const stagger = 0.068;
+        const flightDuration = 0.68;
         let arrived = 0;
 
         for (let i = 0; i < coinCount; i++) {
             const coin = new Node(`FlyingCoin_${i}`);
             coin.layer = Layers.Enum.UI_2D;
             coin.setPosition(originX, originY, 10 + i * 0.01);
-            coin.addComponent(UITransform).setContentSize(110, 110);
+            coin.addComponent(UITransform).setContentSize(114, 114);
             const sp = coin.addComponent(Sprite);
             sp.sizeMode = Sprite.SizeMode.CUSTOM;
             if (coinSF) {
@@ -244,32 +246,32 @@ export class HomeScreenOverlay extends Component {
                     if (!err && sf && sp.isValid) sp.spriteFrame = sf;
                 });
             }
-            coin.setScale(0.38, 0.38, 1);
+            coin.setScale(0.36, 0.36, 1);
             this.node.addChild(coin);
             this.activeFxNodes.push(coin);
 
-            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.24;
-            const r = burstRadius * (0.45 + Math.random() * 0.45);
+            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.22;
+            const r = burstRadius * (0.48 + Math.random() * 0.48);
             const burstX = originX + Math.cos(angle) * r;
             const burstY = originY + Math.sin(angle) * r;
-            // Single unified graceful Bezier ribbon (never splits into 2 paths!)
-            const controlX = (originX + targetX) * 0.5 + 34 + (Math.random() - 0.5) * 18;
-            const controlY = (originY + targetY) * 0.5 + 140;
+            // Single unified graceful Bezier ribbon curving dead-center into the HUD CoinIcon
+            const controlX = (originX + targetX) * 0.5 + 32 + (Math.random() - 0.5) * 16;
+            const controlY = (originY + targetY) * 0.5 + 145;
 
             const flightState = { t: 0 };
-            const flipState = { phase: i * 0.7 };
+            const flipState = { phase: i * 0.65 };
 
             tween(coin)
                 .delay(i * stagger)
-                .to(0.20, { position: new Vec3(burstX, burstY, 10), scale: new Vec3(0.95, 0.95, 1) }, { easing: 'backOut' })
-                .delay(0.16)
+                .to(burstDuration, { position: new Vec3(burstX, burstY, 10), scale: new Vec3(0.98, 0.98, 1) }, { easing: 'backOut' })
+                .delay(pileHold)
                 .call(() => {
                     tween(flipState)
-                        .to(flightDuration, { phase: flipState.phase + 9.5 }, {
+                        .to(flightDuration, { phase: flipState.phase + 11.0 }, {
                             onUpdate: () => {
                                 if (!coin.isValid) return;
-                                const baseSc = 0.95 - 0.48 * flightState.t;
-                                const flipX = Math.max(0.22, Math.abs(Math.cos(flipState.phase)));
+                                const baseSc = 0.98 - 0.50 * flightState.t;
+                                const flipX = Math.max(0.24, Math.abs(Math.cos(flipState.phase)));
                                 coin.setScale(baseSc * flipX, baseSc, 1);
                             },
                         })
