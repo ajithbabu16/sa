@@ -38,9 +38,12 @@ export class HomeScreenOverlay extends Component {
 
     private built = false;
     private levelLabel: Label | null = null;
+    private coinHUDRoot: Node | null = null;
     private coinValueLabel: Label | null = null;
     private overlayOpacity: UIOpacity | null = null;
     private isTransitioning = false;
+    private isCoinAnimPlaying = false;
+    private activeFxNodes: Node[] = [];
 
     public build(): void {
         if (this.built) return;
@@ -97,6 +100,7 @@ export class HomeScreenOverlay extends Component {
         const coinParts = GameUIManager.createCoinHUD(this.node, 520, 1320, SaveManager.getCoins(), () => {
             this.onCoinHUDClicked?.();
         });
+        this.coinHUDRoot = coinParts.root;
         this.coinValueLabel = coinParts.valueLabel;
 
         // 3. Center hero logo (aspect-preserving, exact middle position matching reference)
@@ -139,10 +143,317 @@ export class HomeScreenOverlay extends Component {
         }
     }
 
-    public syncCoins(): void {
+    public syncCoins(explicitValue?: number): void {
         if (this.coinValueLabel && this.coinValueLabel.isValid) {
-            this.coinValueLabel.string = String(SaveManager.getCoins());
+            const val = explicitValue !== undefined ? explicitValue : SaveManager.getCoins();
+            this.coinValueLabel.string = String(Math.max(0, Math.floor(val)));
         }
+    }
+
+    /**
+     * Plays the competitor-style coin collection burst on the Home Screen:
+     * 1. Displays bold golden "+N" floating text that pops, drifts up, and fades out smoothly.
+     * 2. Spawns golden CCoin.png coins above the Level CTA that burst outward and fly along
+     *    curved arcs straight into the top-right CoinHUD icon.
+     * 3. Each arrival punches the CoinHUD, bursts golden sparkles, ticks up the counter, and plays a chime.
+     */
+    public playCoinRewardAnimation(amount: number, previousBalance: number, onComplete?: () => void): void {
+        this.build();
+        if (this.isCoinAnimPlaying) return;
+        this.clearCoinFx();
+        if (!this.isValid || amount <= 0) {
+            onComplete?.();
+            return;
+        }
+
+        this.isCoinAnimPlaying = true;
+        // Hold HUD counter at previous balance until the final coin arrives
+        this.syncCoins(previousBalance);
+
+        // Exact reference origin: horizontally centered, below HomeLogo, above Level X CTA (~35% from bottom)
+        const originX = 0;
+        const originY = -495;
+        // Coin icon sits at (-82, 0) inside CoinHUD at (520, 1320) -> (438, 1320)
+        const targetX = this.coinHUDRoot ? this.coinHUDRoot.position.x - 82 : 438;
+        const targetY = this.coinHUDRoot ? this.coinHUDRoot.position.y : 1320;
+
+        const coinSF = resources.get('ui/hud/CCoin/spriteFrame', SpriteFrame);
+        const sparkleSF = resources.get('ui/feedback/gold_sparkle/spriteFrame', SpriteFrame);
+        const glowSF = resources.get('ui/feedback/gold_glow_ring/spriteFrame', SpriteFrame);
+
+        // Golden radial glow behind the coin pile origin
+        if (glowSF) {
+            const burstRing = new Node('CoinLaunchGlow');
+            burstRing.layer = Layers.Enum.UI_2D;
+            burstRing.setPosition(originX, originY, 9);
+            burstRing.addComponent(UITransform).setContentSize(300, 300);
+            const gSp = burstRing.addComponent(Sprite);
+            gSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            gSp.spriteFrame = glowSF;
+            const gOp = burstRing.addComponent(UIOpacity);
+            gOp.opacity = 210;
+            burstRing.setScale(0.35, 0.35, 1);
+            this.node.addChild(burstRing);
+            this.activeFxNodes.push(burstRing);
+
+            tween(burstRing)
+                .to(0.55, { scale: new Vec3(1.38, 1.38, 1), angle: 30 }, { easing: 'quadOut' })
+                .call(() => {
+                    if (burstRing.isValid) burstRing.destroy();
+                })
+                .start();
+            tween(gOp)
+                .delay(0.18)
+                .to(0.38, { opacity: 0 }, { easing: 'sineIn' })
+                .start();
+        }
+
+        // Bold "+5" golden label beside/above the pile — holds clearly, drifts up, fades out cleanly
+        const plusNode = new Node('CoinRewardFloatText');
+        plusNode.layer = Layers.Enum.UI_2D;
+        plusNode.setPosition(originX - 2, originY + 28, 14);
+        plusNode.addComponent(UITransform).setContentSize(300, 116);
+        const plusOp = plusNode.addComponent(UIOpacity);
+        plusOp.opacity = 255;
+        const plusLbl = plusNode.addComponent(Label);
+        plusLbl.string = `+${Math.floor(amount)}`;
+        plusLbl.fontSize = 86;
+        plusLbl.lineHeight = 96;
+        plusLbl.isBold = true;
+        plusLbl.color = new Color(255, 240, 86, 255);
+        plusLbl.enableOutline = true;
+        plusLbl.outlineColor = new Color(92, 40, 4, 255);
+        plusLbl.outlineWidth = 7;
+        plusLbl.enableShadow = true;
+        plusLbl.shadowColor = new Color(36, 16, 2, 200);
+        plusLbl.shadowOffset.set(0, -6);
+        plusLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        plusLbl.verticalAlign = Label.VerticalAlign.CENTER;
+        this.node.addChild(plusNode);
+        this.activeFxNodes.push(plusNode);
+
+        plusNode.setScale(0.75, 0.75, 1);
+        tween(plusNode)
+            .to(0.16, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'backOut' })
+            .to(0.12, { scale: new Vec3(1.0, 1.0, 1) }, { easing: 'sineOut' })
+            .start();
+
+        tween(plusNode)
+            .to(1.25, { position: new Vec3(originX - 2, originY + 175, 14) }, { easing: 'quadOut' })
+            .start();
+
+        tween(plusOp)
+            .delay(1.05)
+            .to(0.28, { opacity: 0 }, { easing: 'sineIn' })
+            .call(() => {
+                if (plusNode.isValid) plusNode.destroy();
+            })
+            .start();
+
+        // Spawn exact reward coin count for small rewards (e.g. +5 -> exactly 5 coins!)
+        const coinCount = Math.min(12, Math.max(1, Math.floor(amount)));
+        const pileRadius = 56;
+        const pileHold = 0.32;
+        const flightStagger = 0.085;
+        const flightDuration = 0.62;
+        let arrived = 0;
+
+        // Shared smooth quadratic Bezier control point matching reference arc
+        const controlX = (originX + targetX) * 0.5 + 42;
+        const controlY = Math.max(originY, targetY) + 135;
+
+        // Stage A: coins pop into a loose pile below the logo
+        for (let i = 0; i < coinCount; i++) {
+            const coin = new Node(`FlyingCoin_${i}`);
+            coin.layer = Layers.Enum.UI_2D;
+            coin.setPosition(originX, originY, 10 + i * 0.01);
+            coin.addComponent(UITransform).setContentSize(112, 112);
+            const sp = coin.addComponent(Sprite);
+            sp.sizeMode = Sprite.SizeMode.CUSTOM;
+            if (coinSF) {
+                sp.spriteFrame = coinSF;
+            } else {
+                resources.load('ui/hud/CCoin/spriteFrame', SpriteFrame, (err, sf) => {
+                    if (!err && sf && sp.isValid) sp.spriteFrame = sf;
+                });
+            }
+            coin.setScale(0.30, 0.30, 1);
+            this.node.addChild(coin);
+            this.activeFxNodes.push(coin);
+
+            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.34;
+            const radius = pileRadius * (0.42 + Math.random() * 0.58);
+            const pileX = originX + Math.cos(angle) * radius;
+            const pileY = originY + Math.sin(angle) * (radius * 0.85);
+            const popDelay = i * 0.025;
+
+            const flightState = { t: 0, lastTrail: 0 };
+            const flipState = { phase: i * 0.7 };
+
+            tween(coin)
+                .delay(popDelay)
+                .to(0.22, { position: new Vec3(pileX, pileY, 10), scale: new Vec3(0.92, 0.92, 1) }, { easing: 'backOut' })
+                .delay(pileHold + i * flightStagger)
+                .call(() => {
+                    // Stage B: staggered curved flight with 3D coin flip into HUD
+                    tween(flipState)
+                        .to(flightDuration, { phase: flipState.phase + 9.5 }, {
+                            onUpdate: () => {
+                                if (!coin.isValid) return;
+                                const u = flightState.t;
+                                const baseSc = 0.92 - 0.46 * u;
+                                const flipX = Math.max(0.22, Math.abs(Math.cos(flipState.phase)));
+                                coin.setScale(baseSc * flipX, baseSc, 1);
+                            },
+                        })
+                        .start();
+
+                    tween(flightState)
+                        .to(flightDuration, { t: 1 }, {
+                            easing: 'quadIn',
+                            onUpdate: () => {
+                                if (!coin.isValid) return;
+                                const u = flightState.t;
+                                const inv = 1 - u;
+                                const x = inv * inv * pileX + 2 * inv * u * controlX + u * u * targetX;
+                                const y = inv * inv * pileY + 2 * inv * u * controlY + u * u * targetY;
+                                coin.setPosition(x, y, 10);
+                                coin.angle = 360 * u * (i % 2 === 0 ? 1 : -1);
+
+                                if (sparkleSF && u - flightState.lastTrail >= 0.25 && u < 0.88) {
+                                    flightState.lastTrail = u;
+                                    this.spawnTrailSparkle(x, y, sparkleSF);
+                                }
+                            },
+                        })
+                        .call(() => {
+                            Tween.stopAllByTarget(flipState);
+                            if (coin.isValid) coin.destroy();
+                            arrived++;
+                            // Tick Coin HUD counter up on EACH coin hit (0 -> 1 -> 2 -> 3 -> 4 -> 5)
+                            const displayed = Math.min(
+                                previousBalance + amount,
+                                previousBalance + Math.round((arrived / coinCount) * amount)
+                            );
+                            this.syncCoins(displayed);
+                            this.playCoinHudHit(targetX, targetY, sparkleSF, glowSF);
+                            SoundManager.playCoinHit(arrived / coinCount);
+                            if (arrived >= coinCount) {
+                                this.isCoinAnimPlaying = false;
+                                this.syncCoins(previousBalance + amount);
+                                onComplete?.();
+                            }
+                        })
+                        .start();
+                })
+                .start();
+        }
+    }
+
+    private spawnTrailSparkle(x: number, y: number, sparkleSF: SpriteFrame): void {
+        if (!this.isValid) return;
+        const s = new Node('CoinTrailSparkle');
+        s.layer = Layers.Enum.UI_2D;
+        s.setPosition(x + (Math.random() - 0.5) * 18, y + (Math.random() - 0.5) * 18, 9);
+        s.addComponent(UITransform).setContentSize(34, 34);
+        const sp = s.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        sp.spriteFrame = sparkleSF;
+        const op = s.addComponent(UIOpacity);
+        op.opacity = 230;
+        s.setScale(0.75, 0.75, 1);
+        this.node.addChild(s);
+        this.activeFxNodes.push(s);
+
+        tween(s)
+            .to(0.28, { scale: new Vec3(0.15, 0.15, 1), angle: 75 }, { easing: 'quadOut' })
+            .call(() => {
+                if (s.isValid) s.destroy();
+            })
+            .start();
+        tween(op)
+            .to(0.28, { opacity: 0 }, { easing: 'sineIn' })
+            .start();
+    }
+
+    private playCoinHudHit(fxX: number, fxY: number, sparkleSF: SpriteFrame | null, glowSF: SpriteFrame | null): void {
+        if (this.coinHUDRoot && this.coinHUDRoot.isValid) {
+            Tween.stopAllByTarget(this.coinHUDRoot);
+            this.coinHUDRoot.setScale(1, 1, 1);
+            tween(this.coinHUDRoot)
+                .to(0.06, { scale: new Vec3(1.22, 1.22, 1) }, { easing: 'quadOut' })
+                .to(0.10, { scale: new Vec3(0.93, 0.93, 1) }, { easing: 'sineOut' })
+                .to(0.09, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+                .start();
+        }
+
+        // Expanding golden impact shockwave ring around CoinHUD icon
+        if (glowSF && this.isValid) {
+            const ring = new Node('CoinHudImpactRing');
+            ring.layer = Layers.Enum.UI_2D;
+            ring.setPosition(fxX, fxY, 14);
+            ring.addComponent(UITransform).setContentSize(150, 150);
+            const rSp = ring.addComponent(Sprite);
+            rSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            rSp.spriteFrame = glowSF;
+            const rOp = ring.addComponent(UIOpacity);
+            rOp.opacity = 210;
+            ring.setScale(0.45, 0.45, 1);
+            this.node.addChild(ring);
+            this.activeFxNodes.push(ring);
+
+            tween(ring)
+                .to(0.30, { scale: new Vec3(1.55, 1.55, 1) }, { easing: 'quadOut' })
+                .call(() => {
+                    if (ring.isValid) ring.destroy();
+                })
+                .start();
+            tween(rOp)
+                .delay(0.06)
+                .to(0.24, { opacity: 0 }, { easing: 'sineIn' })
+                .start();
+        }
+
+        if (!sparkleSF || !this.isValid) return;
+        for (let s = 0; s < 4; s++) {
+            const spNode = new Node('CoinHudSparkle');
+            spNode.layer = Layers.Enum.UI_2D;
+            const ang = (Math.PI * 2 * s) / 4 + Math.random() * 0.9;
+            spNode.setPosition(fxX + Math.cos(ang) * 34, fxY + Math.sin(ang) * 34, 15);
+            spNode.addComponent(UITransform).setContentSize(48, 48);
+            const sp = spNode.addComponent(Sprite);
+            sp.sizeMode = Sprite.SizeMode.CUSTOM;
+            sp.spriteFrame = sparkleSF;
+            const op = spNode.addComponent(UIOpacity);
+            op.opacity = 255;
+            spNode.setScale(0.3, 0.3, 1);
+            this.node.addChild(spNode);
+            this.activeFxNodes.push(spNode);
+
+            const destX = fxX + Math.cos(ang) * (108 + Math.random() * 40);
+            const destY = fxY + Math.sin(ang) * (108 + Math.random() * 40);
+            tween(spNode)
+                .to(0.34, { position: new Vec3(destX, destY, 15), scale: new Vec3(0.95, 0.95, 1), angle: 110 }, { easing: 'quadOut' })
+                .call(() => {
+                    if (spNode.isValid) spNode.destroy();
+                })
+                .start();
+            tween(op)
+                .delay(0.12)
+                .to(0.22, { opacity: 0 }, { easing: 'sineIn' })
+                .start();
+        }
+    }
+
+    private clearCoinFx(): void {
+        this.isCoinAnimPlaying = false;
+        for (const n of this.activeFxNodes) {
+            if (n && n.isValid) {
+                Tween.stopAllByTarget(n);
+                n.destroy();
+            }
+        }
+        this.activeFxNodes = [];
     }
 
     public show(levelNumber: number, animate = true): void {

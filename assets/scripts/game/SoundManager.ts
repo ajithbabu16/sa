@@ -9,6 +9,7 @@ const SOUND_NAMES = [
     'category_complete',
     'undo',
     'victory',
+    'coin_hud_hit',
 ] as const;
 
 type SoundName = (typeof SOUND_NAMES)[number];
@@ -271,5 +272,13 @@ export class SoundManager {
         chord.forEach((n, idx) => {
             this.playTone(n, n, 0.34, 'triangle', 0.12, idx * 0.08);
         });
+    }
+
+    /** Short bright metallic coin-arrival chime synced to each CoinHUD hit. */
+    public static playCoinHit(pitchRatio = 0): void {
+        if (this.playNativeClip('coin_hud_hit', 0.72)) return;
+        const base = 1046 + Math.min(1, Math.max(0, pitchRatio)) * 220;
+        this.playTone(base, base * 1.48, 0.085, 'sine', 0.14, 0);
+        this.playTone(base * 2.0, base * 2.0, 0.13, 'triangle', 0.07, 0.015);
     }
 }

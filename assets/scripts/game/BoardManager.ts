@@ -865,7 +865,6 @@ export class BoardManager extends Component {
                 const c = this.deck.getCard(id);
                 if (c) c.faceUp = false;
             }
-            this.uiManager.showToast('Draw pile recycled', 1.1);
         }
 
         this.refreshAllVisuals();

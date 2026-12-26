@@ -9,6 +9,7 @@ import { TutorialManager } from './TutorialManager';
 import { SettingsPopupLayout } from '../ui/SettingsPopupLayout';
 import { HomeScreenOverlay } from '../ui/HomeScreenOverlay';
 import { ShopScreenOverlay } from '../ui/ShopScreenOverlay';
+import { ShopCoinRewardFlow } from '../ui/ShopCoinRewardFlow';
 
 const { ccclass, property } = _decorator;
 
@@ -30,6 +31,7 @@ export class GameController extends Component {
     private settingsPopup!: SettingsPopupLayout;
     private homeOverlay!: HomeScreenOverlay;
     private shopOverlay!: ShopScreenOverlay;
+    private shopCoinFlow!: ShopCoinRewardFlow;
     private builder = new Level1Builder();
     private currentLevel = 1;
     private totalLevels = 30;
@@ -112,6 +114,13 @@ export class GameController extends Component {
             this.shopOverlay = shopNode.addComponent(ShopScreenOverlay);
             this.shopOverlay.build();
 
+            // Dedicated Shop Purchase Coin Collection Flow (70% dim + gold spotlight + pointer-origin flight)
+            const coinFlowNode = new Node('ShopCoinRewardFlow');
+            coinFlowNode.layer = Layers.Enum.UI_2D;
+            coinFlowNode.active = false;
+            this.node.addChild(coinFlowNode);
+            this.shopCoinFlow = coinFlowNode.addComponent(ShopCoinRewardFlow);
+
             const data = await this.builder.init(puzzleRoot, this.uiManager, this.boardManager, this.tutorial);
             this.totalLevels = data.levels.length;
             this.victoryUI.totalLevels = this.totalLevels;
@@ -119,6 +128,7 @@ export class GameController extends Component {
             victoryNode.setSiblingIndex(this.node.children.length - 1);
             homeNode.setSiblingIndex(this.node.children.length - 1);
             shopNode.setSiblingIndex(this.node.children.length - 1);
+            coinFlowNode.setSiblingIndex(this.node.children.length - 1);
             settingsNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
@@ -154,11 +164,57 @@ export class GameController extends Component {
                 this.homeOverlay.syncCoins();
             };
 
+            this.shopOverlay.onPurchaseRequested = (_skuId, coinAmount, originWorldPos) => {
+                if (coinAmount <= 0) {
+                    this.shopOverlay.close(true);
+                    return;
+                }
+                const prevCoins = SaveManager.getCoins();
+                const finalCoins = prevCoins + coinAmount;
+                SaveManager.setCoins(finalCoins);
+
+                // Keep the Shop screen open behind the 70% dim overlay during coin collection!
+                this.uiManager.setCoins(prevCoins);
+                this.homeOverlay.syncCoins(prevCoins);
+                this.shopCoinFlow.node.setSiblingIndex(this.node.children.length - 1);
+                this.shopCoinFlow.playPurchasedCoins(
+                    originWorldPos,
+                    coinAmount,
+                    prevCoins,
+                    undefined,
+                    (newTotal) => {
+                        this.uiManager.setCoins(newTotal);
+                        this.homeOverlay.syncCoins(newTotal);
+                        this.shopOverlay.syncCoins();
+                    }
+                );
+            };
+
             this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
 
             this.victoryUI.onContinueCallback = (nextLvl) => {
                 SaveManager.setCurrentLevel(nextLvl);
                 this.loadLevel(nextLvl);
+
+                // Grant +5 coins immediately in storage (safe even if app closes mid-animation)
+                const prevCoins = SaveManager.getCoins();
+                const reward = 5;
+                const newCoins = prevCoins + reward;
+                SaveManager.setCoins(newCoins);
+
+                // Land on Home Screen showing the next level CTA, then play +5 coin collection!
+                this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
+                this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.homeOverlay.show(nextLvl, true);
+                this.homeOverlay.syncCoins(prevCoins);
+
+                this.scheduleOnce(() => {
+                    if (!this.isValid || !this.homeOverlay.node.active) return;
+                    this.homeOverlay.playCoinRewardAnimation(reward, prevCoins, () => {
+                        this.uiManager.setCoins(newCoins);
+                        this.shopOverlay.syncCoins();
+                    });
+                }, 0.22);
             };
             this.victoryUI.onReplayAllCallback = () => {
                 SaveManager.resetProgress();

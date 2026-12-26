@@ -1,5 +1,6 @@
 import {
     _decorator,
+    CCString,
     Color,
     Component,
     director,
@@ -61,7 +62,7 @@ export class LoadingManager extends Component {
     public nextSceneName: string = 'GameScene';
 
     @property({
-        type: [String],
+        type: [CCString],
         tooltip: 'Optional directories inside assets/resources/ to preload alongside the scene.',
     })
     public preloadResourceDirs: string[] = ['branding', 'levels', 'outro', 'ui', 'audio'];

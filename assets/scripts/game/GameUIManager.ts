@@ -179,6 +179,15 @@ export class GameUIManager extends Component {
         }
     }
 
+    public setBottomControlsOpacity(targetOpacity: number, duration = 0.18): void {
+        for (const n of this.bottomControlNodes) {
+            if (!n || !n.isValid) continue;
+            const op = n.getComponent(UIOpacity) || n.addComponent(UIOpacity);
+            Tween.stopAllByTarget(op);
+            tween(op).to(duration, { opacity: targetOpacity }, { easing: 'sineInOut' }).start();
+        }
+    }
+
     public setSettingsButtonVisible(visible: boolean): void {
         if (this.settingsButtonNode && this.settingsButtonNode.isValid) {
             this.settingsButtonNode.active = visible;

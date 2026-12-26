@@ -93,11 +93,11 @@ export class SaveManager {
     public static getCoins(): number {
         try {
             const raw = sys.localStorage.getItem(STORAGE_KEY_COINS);
-            if (raw === null || raw === undefined || raw === '') return 825;
+            if (raw === null || raw === undefined || raw === '') return 0;
             const parsed = parseInt(raw, 10);
-            return Number.isFinite(parsed) && parsed >= 0 ? parsed : 825;
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
         } catch {
-            return 825;
+            return 0;
         }
     }
 

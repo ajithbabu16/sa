@@ -53,7 +53,7 @@ interface CoinPackConfig {
 @ccclass('ShopScreenOverlay')
 export class ShopScreenOverlay extends Component {
     public onCloseClicked: (() => void) | null = null;
-    public onPurchaseRequested: ((skuId: string) => void) | null = null;
+    public onPurchaseRequested: ((skuId: string, coinAmount: number, originWorldPos: Vec3) => void) | null = null;
 
     private built = false;
     private overlayOpacity: UIOpacity | null = null;
@@ -97,20 +97,7 @@ export class ShopScreenOverlay extends Component {
             'ui/shop/shop_awning/spriteFrame'
         );
 
-        // 3. Top bar ON awning: Back (<), centered Coin balance pill (using CCoin.png), Close (X)
-        const backBtn = this.createSpriteNode(
-            this.node,
-            'ShopBackBtn',
-            -595,
-            1440,
-            148,
-            148,
-            'ui/shop/shop_back_btn/spriteFrame'
-        );
-        this.attachTapFeedback(backBtn, () => {
-            this.close();
-        });
-
+        // 3. Top bar ON awning: centered Coin balance pill (using CCoin.png) & Close (X)
         this.buildHeaderCoinPill(0, 1440);
 
         const closeBtn = this.createSpriteNode(
@@ -368,7 +355,7 @@ export class ShopScreenOverlay extends Component {
         desc.lineHeight = 50;
 
         this.createPriceButton(card, 'NoAdsPriceBtn', '₹1,099', 430, 0, 326, 136, () => {
-            this.onPurchaseRequested?.('no_ads_forever');
+            this.onPurchaseRequested?.('no_ads_forever', 0, card.worldPosition.clone());
         });
     }
 
@@ -406,7 +393,7 @@ export class ShopScreenOverlay extends Component {
         tagTitle.outlineWidth = 5;
 
         // Reward column 1: aspect-preserved coin_stack_small sprite + coin count
-        this.createSpriteNode(
+        const bundleCoinNode = this.createSpriteNode(
             card,
             `${cfg.id}_Coins`,
             -68,
@@ -481,8 +468,9 @@ export class ShopScreenOverlay extends Component {
             discLbl.outlineWidth = 4;
         }
 
+        const parsedCoins = parseInt(cfg.coins.replace(/,/g, ''), 10) || 0;
         this.createPriceButton(card, `${cfg.id}_PriceBtn`, cfg.price, 444, priceY, 308, 128, () => {
-            this.onPurchaseRequested?.(cfg.id);
+            this.onPurchaseRequested?.(cfg.id, parsedCoins, bundleCoinNode.worldPosition.clone());
         });
     }
 
@@ -502,7 +490,7 @@ export class ShopScreenOverlay extends Component {
         );
 
         // Exact distinct golden star coin illustration (aspect-preserved so coins never squish!)
-        this.createSpriteNode(
+        const packCoinNode = this.createSpriteNode(
             card,
             `${pack.id}_CoinIcon`,
             0,
@@ -528,8 +516,9 @@ export class ShopScreenOverlay extends Component {
         );
         amt.lineHeight = 58;
 
+        const parsedCoins = parseInt(pack.coins.replace(/,/g, ''), 10) || 0;
         this.createPriceButton(card, `${pack.id}_PriceBtn`, pack.price, 0, -138, 330, 122, () => {
-            this.onPurchaseRequested?.(pack.id);
+            this.onPurchaseRequested?.(pack.id, parsedCoins, packCoinNode.worldPosition.clone());
         });
     }
 
