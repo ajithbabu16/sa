@@ -7,6 +7,7 @@ import {
     error,
     Graphics,
     Label,
+    native,
     Node,
     ProgressBar,
     resources,
@@ -180,6 +181,16 @@ export class LoadingManager extends Component {
 
         this.updateBackgroundScale();
         this.positionLoadingUIAtBottom();
+        // Dismiss Android native launch_splash overlay cleanly after LoadingScene renders its first frame
+        if (sys.isNative && sys.os === sys.OS.ANDROID) {
+            this.scheduleOnce(() => {
+                try {
+                    native.reflection.callStaticMethod('com/cocos/game/AppActivity', 'hideNativeSplash', '()V');
+                } catch {
+                    // ignore on non-Android or preview
+                }
+            }, 0.04);
+        }
         // On Android/iOS native, the OS already renders launch_splash.xml (splash_bg + splash_logo).
         // Skip the duplicate in-game splash on native so OS Splash -> LoadingScreen has ZERO gap!
         if (this.showInGameSplash && !sys.isNative) {

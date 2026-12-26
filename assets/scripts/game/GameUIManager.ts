@@ -445,8 +445,21 @@ export class GameUIManager extends Component {
         this.movesInfinityNode = infNode;
     }
 
+    private bindHudSprite(sp: Sprite, path: string): void {
+        const cached = resources.get(path, SpriteFrame);
+        if (cached) {
+            sp.spriteFrame = cached;
+            return;
+        }
+        resources.load(path, SpriteFrame, (err, sf) => {
+            if (!err && sf && sp.isValid) {
+                sp.spriteFrame = sf;
+            }
+        });
+    }
+
     /**
-     * Exact match to Screenshot 2: top-left circular 3D glossy orange Settings gear button.
+     * Exact match to Screenshot 2: top-left circular 3D glossy orange Settings gear button (pure Sprite — Android safe).
      */
     private makeSettingsButton(
         parent: Node,
@@ -459,101 +472,25 @@ export class GameUIManager extends Component {
         const root = new Node(name);
         root.layer = Layers.Enum.UI_2D;
         root.setPosition(x, y, 5);
-        root.addComponent(UITransform).setContentSize(size + 20, size + 24);
-        parent.addChild(root);
+        root.addComponent(UITransform).setContentSize(size + 28, size + 28);
 
-        const r = size * 0.5;
-        const innerR = r * 0.80;
-
-        const base = new Node('SettingsBase');
-        base.layer = Layers.Enum.UI_2D;
-        base.addComponent(UITransform).setContentSize(size + 20, size + 28);
-        const bg = base.addComponent(Graphics);
-        // Drop shadow + grey 3D lip + crisp white circle rim
-        bg.fillColor = new Color(18, 46, 86, 85);
-        bg.circle(0, -10, r);
-        bg.fill();
-        bg.fillColor = new Color(214, 218, 224, 255);
-        bg.strokeColor = new Color(102, 108, 118, 255);
-        bg.lineWidth = 3;
-        bg.circle(0, -5, r);
-        bg.fill();
-        bg.stroke();
-        bg.fillColor = Color.WHITE;
-        bg.circle(0, 1, r - 1);
-        bg.fill();
-        // White expanding tap ripple ring behind outer white rim (matches Hint/Undo feedback)
         const rippleNode = new Node('SettingsTapRipple');
         rippleNode.layer = Layers.Enum.UI_2D;
         rippleNode.addComponent(UITransform).setContentSize(size + 52, size + 52);
         rippleNode.addComponent(UIOpacity).opacity = 0;
-        const rg = rippleNode.addComponent(Graphics);
-        rg.strokeColor = new Color(255, 255, 255, 220);
-        rg.lineWidth = 7;
-        rg.circle(0, 0, r + 6);
-        rg.stroke();
+        const rippleSp = rippleNode.addComponent(Sprite);
+        rippleSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(rippleSp, 'ui/hud/tap_ripple_circle/spriteFrame');
         root.addChild(rippleNode);
 
-        root.addChild(base);
-
-        // Orange inner face
-        const face = new Node('SettingsFace');
-        face.layer = Layers.Enum.UI_2D;
-        face.addComponent(UITransform).setContentSize(innerR * 2 + 10, innerR * 2 + 10);
-        const fg = face.addComponent(Graphics);
-        fg.fillColor = new Color(204, 114, 12, 255);
-        fg.circle(0, -3, innerR);
-        fg.fill();
-        fg.fillColor = new Color(245, 157, 18, 255);
-        fg.circle(0, 2, innerR - 2);
-        fg.fill();
-        fg.strokeColor = new Color(110, 61, 8, 255);
-        fg.lineWidth = 4;
-        fg.circle(0, 0, innerR);
-        fg.stroke();
-
-        // Exact 6-tooth mechanical gear glyph matching Screenshot 5 (flat-topped teeth + 3D brown drop shadow)
-        const drawMechanicalGear = (ox: number, oy: number, fill: Color, expand = 0) => {
-            fg.fillColor = fill;
-            const teeth = 6;
-            const toothW = 20 + expand;
-            const toothL = 33 + expand * 0.5;
-            const coreR = 23 + expand * 0.5;
-
-            for (let i = 0; i < teeth; i++) {
-                const a = (i * Math.PI * 2) / teeth + Math.PI / 2;
-                const cos = Math.cos(a);
-                const sin = Math.sin(a);
-                const tx = -sin;
-                const ty = cos;
-                const hw = toothW * 0.5;
-                const rIn = 14;
-                const rOut = toothL;
-
-                fg.moveTo(ox + cos * rIn - tx * hw, oy + sin * rIn - ty * hw);
-                fg.lineTo(ox + cos * rOut - tx * (hw * 0.86), oy + sin * rOut - ty * (hw * 0.86));
-                fg.lineTo(ox + cos * rOut + tx * (hw * 0.86), oy + sin * rOut + ty * (hw * 0.86));
-                fg.lineTo(ox + cos * rIn + tx * hw, oy + sin * rIn + ty * hw);
-                fg.close();
-                fg.fill();
-            }
-            fg.circle(ox, oy, coreR);
-            fg.fill();
-        };
-
-        // Deep warm-brown 3D drop bevel underneath gear + thin outer outline
-        drawMechanicalGear(0, -4, new Color(110, 61, 8, 255), 5);
-        drawMechanicalGear(0, 2, new Color(110, 61, 8, 255), 3);
-        drawMechanicalGear(0, 2, Color.WHITE, 0);
-
-        // Center gear hole matching Screenshot 5 (brown rim + orange fill)
-        fg.fillColor = new Color(110, 61, 8, 255);
-        fg.circle(0, 2, 11.5);
-        fg.fill();
-        fg.fillColor = new Color(245, 157, 18, 255);
-        fg.circle(0, 1, 8.5);
-        fg.fill();
-        root.addChild(face);
+        const spNode = new Node('SettingsSprite');
+        spNode.layer = Layers.Enum.UI_2D;
+        spNode.addComponent(UITransform).setContentSize(size + 28, size + 28);
+        const sp = spNode.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(sp, 'ui/hud/settings_gear_btn/spriteFrame');
+        root.addChild(spNode);
+        parent.addChild(root);
 
         root.on(Node.EventType.TOUCH_START, () => {
             Tween.stopAllByTarget(root);
@@ -880,13 +817,15 @@ export class GameUIManager extends Component {
         return { root, faceNode, rippleNode };
     }
 
-    private playButtonTapFeedback(targetNode: Node, rippleNode: Node): void {
+    private playButtonTapFeedback(targetNode: Node, rippleNode: Node | null): void {
         Tween.stopAllByTarget(targetNode);
         tween(targetNode)
             .to(0.06, { scale: new Vec3(0.90, 0.90, 1) }, { easing: 'quadOut' })
             .to(0.11, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
             .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
             .start();
+
+        if (!rippleNode) return;
 
         const rOp = rippleNode.getComponent(UIOpacity)!;
         Tween.stopAllByTarget(rippleNode);
@@ -909,88 +848,37 @@ export class GameUIManager extends Component {
         size: number,
         onClick: () => void
     ): Node {
-        const { root, faceNode, rippleNode } = this.createOrangeButtonShell(parent, name, x, y, size);
+        // Pure Sprite Hint button + Play badge (never vanishes on Android JSB!)
+        const root = new Node(name);
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 6);
+        root.addComponent(UITransform).setContentSize(size + 54, size + 54);
 
-        // Outlined white lightbulb glyph matching reference exactly
-        const iconNode = new Node('HintIcon');
-        iconNode.layer = Layers.Enum.UI_2D;
-        iconNode.addComponent(UITransform).setContentSize(size, size);
-        const g = iconNode.addComponent(Graphics);
-        const outlineColor = new Color(106, 59, 8, 255); // #6A3B08
+        const rippleNode = new Node('TapRipple');
+        rippleNode.layer = Layers.Enum.UI_2D;
+        rippleNode.addComponent(UITransform).setContentSize(size + 34, size + 34);
+        rippleNode.addComponent(UIOpacity).opacity = 0;
+        const rippleSp = rippleNode.addComponent(Sprite);
+        rippleSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(rippleSp, 'ui/hud/tap_ripple_squircle/spriteFrame');
+        root.addChild(rippleNode);
 
-        // 5 small outlined capsule sun-rays around top & sides
-        const angles = [90, 136, 44, 180, 0];
-        for (const deg of angles) {
-            const rad = (deg * Math.PI) / 180;
-            const cx = Math.cos(rad) * 44;
-            const cy = 6 + Math.sin(rad) * 44;
-            const rx = Math.cos(rad) * 7;
-            const ry = Math.sin(rad) * 7;
+        const btnNode = new Node('HintSprite');
+        btnNode.layer = Layers.Enum.UI_2D;
+        btnNode.addComponent(UITransform).setContentSize(size + 54, size + 54);
+        const sp = btnNode.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(sp, 'ui/hud/hint_btn/spriteFrame');
+        root.addChild(btnNode);
+        parent.addChild(root);
 
-            // Dark brown outer stroke
-            g.strokeColor = outlineColor;
-            g.lineCap = Graphics.LineCap.ROUND;
-            g.lineWidth = 17;
-            g.moveTo(cx - rx, cy - ry);
-            g.lineTo(cx + rx, cy + ry);
-            g.stroke();
-
-            // Crisp white inner fill
-            g.strokeColor = Color.WHITE;
-            g.lineWidth = 9;
-            g.moveTo(cx - rx, cy - ry);
-            g.lineTo(cx + rx, cy + ry);
-            g.stroke();
-        }
-
-        // Bulb outer dark-brown silhouette stroke
-        g.fillColor = outlineColor;
-        g.circle(0, 6, 31);
-        g.fill();
-        g.roundRect(-19, -29, 38, 28, 9);
-        g.fill();
-        g.roundRect(-15, -39, 30, 12, 6);
-        g.fill();
-
-        // Crisp pure-white bulb inner fill
-        g.fillColor = Color.WHITE;
-        g.circle(0, 6, 26);
-        g.fill();
-        g.roundRect(-14, -24, 28, 24, 6);
-        g.fill();
-        g.roundRect(-10, -34, 20, 7, 3.5);
-        g.fill();
-
-        // Crisp inner screw divider line
-        g.strokeColor = outlineColor;
-        g.lineWidth = 4;
-        g.moveTo(-14, -23);
-        g.lineTo(14, -23);
-        g.stroke();
-        root.addChild(iconNode);
-
-        // Top-right white circular badge with bold black Play triangle (exact match to Screenshot 4!)
         const badge = new Node('HintPlayBadge');
         badge.layer = Layers.Enum.UI_2D;
         badge.setPosition(size * 0.36, size * 0.40, 8);
         badge.addComponent(UITransform).setContentSize(76, 76);
-        const pb = badge.addComponent(Graphics);
-        pb.fillColor = new Color(30, 40, 56, 75);
-        pb.circle(0, -4, 34);
-        pb.fill();
-        pb.fillColor = Color.WHITE;
-        pb.strokeColor = new Color(72, 76, 84, 255);
-        pb.lineWidth = 4;
-        pb.circle(0, 0, 33);
-        pb.fill();
-        pb.stroke();
-        // Bold black play triangle pointing right
-        pb.fillColor = new Color(18, 18, 20, 255);
-        pb.moveTo(-9, 15);
-        pb.lineTo(16, 0);
-        pb.lineTo(-9, -15);
-        pb.close();
-        pb.fill();
+        const badgeSp = badge.addComponent(Sprite);
+        badgeSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(badgeSp, 'ui/hud/hint_play_badge/spriteFrame');
         root.addChild(badge);
 
         root.on(Node.EventType.TOUCH_START, () => {
@@ -1017,36 +905,29 @@ export class GameUIManager extends Component {
         size: number,
         onClick: () => void
     ): Node {
-        const { root, faceNode, rippleNode } = this.createOrangeButtonShell(parent, name, x, y, size);
+        // Pure Sprite Undo button + Red Count badge (never vanishes on Android JSB!)
+        const root = new Node(name);
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 6);
+        root.addComponent(UITransform).setContentSize(size + 54, size + 54);
 
-        // Outlined crisp white curved left-pointing undo arrow (exact match!)
-        const iconNode = new Node('UndoIcon');
-        iconNode.layer = Layers.Enum.UI_2D;
-        iconNode.addComponent(UITransform).setContentSize(size, size);
-        const g = iconNode.addComponent(Graphics);
-        const outlineColor = new Color(106, 59, 8, 255); // #6A3B08
+        const rippleNode = new Node('TapRipple');
+        rippleNode.layer = Layers.Enum.UI_2D;
+        rippleNode.addComponent(UITransform).setContentSize(size + 34, size + 34);
+        rippleNode.addComponent(UIOpacity).opacity = 0;
+        const rippleSp = rippleNode.addComponent(Sprite);
+        rippleSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(rippleSp, 'ui/hud/tap_ripple_squircle/spriteFrame');
+        root.addChild(rippleNode);
 
-        const buildArrowPath = () => {
-            g.moveTo(-48, 8);
-            g.lineTo(-8, 38);
-            g.lineTo(-8, 19);
-            g.quadraticCurveTo(44, 19, 46, -29);
-            g.quadraticCurveTo(22, -5, -8, -5);
-            g.lineTo(-8, -23);
-            g.close();
-        };
-
-        // Dark warm-brown outer outline + pure white fill
-        g.strokeColor = outlineColor;
-        g.lineJoin = Graphics.LineJoin.ROUND;
-        g.lineWidth = 10;
-        buildArrowPath();
-        g.stroke();
-
-        g.fillColor = Color.WHITE;
-        buildArrowPath();
-        g.fill();
-        root.addChild(iconNode);
+        const btnNode = new Node('UndoSprite');
+        btnNode.layer = Layers.Enum.UI_2D;
+        btnNode.addComponent(UITransform).setContentSize(size + 54, size + 54);
+        const sp = btnNode.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.bindHudSprite(sp, 'ui/hud/undo_btn/spriteFrame');
+        root.addChild(btnNode);
+        parent.addChild(root);
 
         // Live red undo-count badge in top-right corner (pure Sprite — atomic reveal, ZERO bare text flash!)
         const badge = new Node('UndoBadge');
@@ -1100,11 +981,23 @@ export class GameUIManager extends Component {
         y: number,
         w: number,
         h: number,
-        fill: string,
-        stroke: string,
+        _fill: string,
+        _stroke: string,
         onClick: () => void
     ): Node {
-        const btn = this.makeRoundRect(parent, name, x, y, w, h, fill, stroke, 6, 38);
+        // Pure Sprite pill button (never vanishes on Android JSB!)
+        const btn = new Node(name);
+        btn.layer = Layers.Enum.UI_2D;
+        btn.setPosition(x, y, 0);
+        btn.addComponent(UITransform).setContentSize(w + 16, h + 12);
+        const sp = btn.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        const spritePath = name === 'RestartBtn'
+            ? 'ui/hud/pill_btn_blue/spriteFrame'
+            : 'ui/hud/pill_btn_gold/spriteFrame';
+        this.bindHudSprite(sp, spritePath);
+        parent.addChild(btn);
+
         const btnOp = btn.addComponent(UIOpacity);
         btnOp.opacity = 255;
         this.makeLabel(btn, `${name}_Label`, text, 0, 2, w - 30, h - 20, 44, '#FFFFFF', true);

@@ -13,17 +13,91 @@ const { ccclass } = _decorator;
  * - drawPop: crisp pop-in when drawing a card from the draw pile
  * - flipReveal: smooth horizontal flip when exposing a face-down card
  */
+interface ActiveFlipTask {
+    card: Node;
+    kind: 'draw' | 'reveal';
+    elapsed: number;
+    duration: number;
+    startX: number;
+    startY: number;
+    targetX: number;
+    targetY: number;
+    flipped: boolean;
+    onMidFlip: () => void;
+    done?: () => void;
+}
+
 @ccclass('CardPlacementAnimator')
 export class CardPlacementAnimator extends Component {
-    private activeStateTweens = new WeakMap<Node, Tween<{ t: number }>>();
+    private activeFlipTasks = new Map<Node, ActiveFlipTask>();
 
-    /** Stops both direct node tweens AND any active state-driven flip/deal tween on this card. */
+    /** Stops both direct node tweens AND any active per-frame flip/deal task on this card. */
     public stopCardTweens(card: Node): void {
         Tween.stopAllByTarget(card);
-        const st = this.activeStateTweens.get(card);
-        if (st) {
-            st.stop();
-            this.activeStateTweens.delete(card);
+        this.activeFlipTasks.delete(card);
+    }
+
+    protected update(dt: number): void {
+        if (this.activeFlipTasks.size === 0) return;
+        const step = Math.min(Math.max(dt, 0), 0.05);
+        const completed: ActiveFlipTask[] = [];
+
+        this.activeFlipTasks.forEach((task) => {
+            const { card } = task;
+            if (!card || !card.isValid) {
+                completed.push(task);
+                return;
+            }
+
+            task.elapsed += step;
+            const raw = Math.min(1, task.elapsed / task.duration);
+            const u = task.kind === 'draw'
+                ? 1 - Math.pow(1 - raw, 3) // cubicOut
+                : -(Math.cos(Math.PI * raw) - 1) * 0.5; // sineInOut
+
+            if (task.kind === 'draw') {
+                const x = task.startX + (task.targetX - task.startX) * u;
+                const y = task.startY + (task.targetY - task.startY) * u + Math.sin(u * Math.PI) * 28;
+                card.setPosition(x, y, 8);
+            }
+
+            if (!task.flipped && u >= 0.5) {
+                task.flipped = true;
+                task.onMidFlip();
+            }
+
+            const sx = Math.max(0.04, Math.abs(Math.cos(u * Math.PI)));
+            const sy = 1 + Math.sin(u * Math.PI) * (task.kind === 'draw' ? 0.06 : 0.05);
+            card.setScale(sx, sy, 1);
+
+            if (raw >= 1) {
+                completed.push(task);
+            }
+        });
+
+        for (const task of completed) {
+            this.activeFlipTasks.delete(task.card);
+            const card = task.card;
+            if (!card || !card.isValid) {
+                task.done?.();
+                continue;
+            }
+            if (task.kind === 'draw') {
+                card.setPosition(task.targetX, task.targetY, 8);
+                card.setScale(1, 1, 1);
+                tween(card)
+                    .to(0.06, { scale: new Vec3(1.03, 1.03, 1) }, { easing: 'sineOut' })
+                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
+                    .call(() => task.done?.())
+                    .start();
+            } else {
+                card.setScale(1, 1, 1);
+                tween(card)
+                    .to(0.07, { scale: new Vec3(1.035, 1.015, 1) }, { easing: 'sineOut' })
+                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
+                    .call(() => task.done?.())
+                    .start();
+            }
         }
     }
 
@@ -122,43 +196,19 @@ export class CardPlacementAnimator extends Component {
         card.setPosition(startX, startY, 8);
         card.setScale(1, 1, 1);
 
-        let flipped = false;
-        const state = { t: 0 };
-        const tw = tween(state)
-            .to(dealDuration, { t: 1 }, {
-                easing: 'cubicOut',
-                onUpdate: () => {
-                    if (!card.isValid) return;
-                    const u = state.t;
-                    const x = startX + (targetX - startX) * u;
-                    const y = startY + (targetY - startY) * u + Math.sin(u * Math.PI) * 28;
-                    card.setPosition(x, y, 8);
-
-                    if (!flipped && u >= 0.5) {
-                        flipped = true;
-                        onMidFlip();
-                    }
-                    const sx = Math.max(0.04, Math.abs(Math.cos(u * Math.PI)));
-                    const sy = 1 + Math.sin(u * Math.PI) * 0.06;
-                    card.setScale(sx, sy, 1);
-                },
-            })
-            .call(() => {
-                this.activeStateTweens.delete(card);
-                if (!card.isValid) {
-                    done?.();
-                    return;
-                }
-                card.setPosition(targetX, targetY, 8);
-                card.setScale(1, 1, 1);
-                tween(card)
-                    .to(0.06, { scale: new Vec3(1.03, 1.03, 1) }, { easing: 'sineOut' })
-                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
-                    .call(() => done?.())
-                    .start();
-            });
-        this.activeStateTweens.set(card, tw);
-        tw.start();
+        this.activeFlipTasks.set(card, {
+            card,
+            kind: 'draw',
+            elapsed: 0,
+            duration: dealDuration,
+            startX,
+            startY,
+            targetX,
+            targetY,
+            flipped: false,
+            onMidFlip,
+            done,
+        });
     }
 
     /** Smoothly glides an existing waste card from its old X to its new right strip slot. */
@@ -169,41 +219,22 @@ export class CardPlacementAnimator extends Component {
             .start();
     }
 
-    /** Unified smooth 3D cosine flip (0.28s) so card flips are clearly visible on Android & Web. */
+    /** Unified smooth 3D cosine flip (0.28s) driven in update(dt) so flips are smooth on Android & Web. */
     public flipReveal(card: Node, onMidFlip: () => void, done?: () => void): void {
         this.stopCardTweens(card);
-        let flipped = false;
-        const state = { t: 0 };
-        const tw = tween(state)
-            .to(0.28, { t: 1 }, {
-                easing: 'sineInOut',
-                onUpdate: () => {
-                    if (!card.isValid) return;
-                    const u = state.t;
-                    if (!flipped && u >= 0.5) {
-                        flipped = true;
-                        onMidFlip();
-                    }
-                    const sx = Math.max(0.04, Math.abs(Math.cos(u * Math.PI)));
-                    const sy = 1 + Math.sin(u * Math.PI) * 0.05;
-                    card.setScale(sx, sy, 1);
-                },
-            })
-            .call(() => {
-                this.activeStateTweens.delete(card);
-                if (!card.isValid) {
-                    done?.();
-                    return;
-                }
-                card.setScale(1, 1, 1);
-                tween(card)
-                    .to(0.07, { scale: new Vec3(1.035, 1.015, 1) }, { easing: 'sineOut' })
-                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
-                    .call(() => done?.())
-                    .start();
-            });
-        this.activeStateTweens.set(card, tw);
-        tw.start();
+        this.activeFlipTasks.set(card, {
+            card,
+            kind: 'reveal',
+            elapsed: 0,
+            duration: 0.28,
+            startX: card.position.x,
+            startY: card.position.y,
+            targetX: card.position.x,
+            targetY: card.position.y,
+            flipped: false,
+            onMidFlip,
+            done,
+        });
     }
 
     /**
