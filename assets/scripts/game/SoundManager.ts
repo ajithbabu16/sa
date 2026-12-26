@@ -1,11 +1,86 @@
+import { AudioClip, AudioSource, director, Layers, Node, resources, sys } from 'cc';
+
+const SOUND_NAMES = [
+    'card_lift',
+    'card_flip',
+    'card_place',
+    'card_shake',
+    'category_match',
+    'category_complete',
+    'undo',
+    'victory',
+] as const;
+
+type SoundName = (typeof SOUND_NAMES)[number];
+
 /**
- * Lightweight procedural sound effects engine using Web Audio API.
- * Works immediately in Cocos Creator Preview, Web, and Android without external audio asset downloads.
- * Safely no-ops if AudioContext is unavailable.
+ * Cross-platform SoundManager:
+ * - On Web / WebView / Preview (`!sys.isNative`): uses the original crisp procedural
+ *   Web Audio API cardstock engine (`playPaperNoise` + layered harmonic `playTone`)
+ *   so every sound matches exactly with zero harsh/unwanted WAV artifacts.
+ * - On Native Android / iOS (`sys.isNative`): preloads and plays bundled `.wav`
+ *   AudioClips via Cocos `AudioSource.playOneShot()` (since JSB has no Web Audio API).
  */
 export class SoundManager {
-    private static ctx: AudioContext | null = null;
     public static enabled = true;
+
+    private static ctx: AudioContext | null = null;
+    private static audioSource: AudioSource | null = null;
+    private static clips: Partial<Record<SoundName, AudioClip>> = {};
+    private static preloadStarted = false;
+
+    /** Preloads native WAV SFX clips ONLY on native platforms (Android/iOS JSB). */
+    public static preload(parent?: Node): void {
+        if (!sys.isNative) {
+            // Warm up Web Audio context gracefully on Web/Preview
+            return;
+        }
+
+        if (!this.audioSource || !this.audioSource.isValid) {
+            const host = new Node('SoundManagerHost');
+            host.layer = Layers.Enum.UI_2D;
+            const targetParent = parent && parent.isValid ? parent : director.getScene();
+            if (targetParent) {
+                targetParent.addChild(host);
+            }
+            this.audioSource = host.addComponent(AudioSource);
+            this.audioSource.playOnAwake = false;
+        }
+
+        if (this.preloadStarted) return;
+        this.preloadStarted = true;
+
+        for (const name of SOUND_NAMES) {
+            resources.load(`audio/${name}`, AudioClip, (err, clip) => {
+                if (err || !clip) return;
+                this.clips[name] = clip;
+            });
+        }
+    }
+
+    private static ensureSource(): AudioSource | null {
+        if (this.audioSource && this.audioSource.isValid) {
+            return this.audioSource;
+        }
+        this.preload();
+        return this.audioSource && this.audioSource.isValid ? this.audioSource : null;
+    }
+
+    private static playNativeClip(name: SoundName, volume = 0.85): boolean {
+        if (!sys.isNative) return false;
+        if (!this.enabled) return true;
+        const clip = this.clips[name];
+        const src = this.ensureSource();
+        if (clip && src) {
+            try {
+                src.playOneShot(clip, volume);
+                return true;
+            } catch {
+                return false;
+            }
+        }
+        return false;
+    }
 
     private static getContext(): AudioContext | null {
         if (!this.enabled) {
@@ -133,12 +208,14 @@ export class SoundManager {
     }
 
     public static playCardLift(): void {
+        if (this.playNativeClip('card_lift', 0.72)) return;
         this.playPaperNoise(0.05, 1100, 1800, 1.4, 0.09);
         this.playTone(320, 460, 0.05, 'sine', 0.05);
     }
 
     /** Crisp real cardstock flick/flip sound for Draw Pile deals and tableau reveals. */
     public static playCardFlip(): void {
+        if (this.playNativeClip('card_flip', 0.85)) return;
         // Airy paper-edge whoosh sweeping upward + soft crisp snap
         this.playPaperNoise(0.11, 850, 2400, 1.2, 0.16);
         this.playTone(260, 420, 0.075, 'triangle', 0.045, 0.03);
@@ -149,18 +226,21 @@ export class SoundManager {
     }
 
     public static playCardPlace(): void {
+        if (this.playNativeClip('card_place', 0.85)) return;
         this.playPaperNoise(0.05, 650, 950, 1.6, 0.08);
         this.playTone(220, 135, 0.075, 'triangle', 0.12);
         this.playTone(520, 620, 0.055, 'sine', 0.05, 0.02);
     }
 
     public static playCategoryMatch(progressRatio = 0.5): void {
+        if (this.playNativeClip('category_match', 0.85)) return;
         const base = 440 + Math.min(1, Math.max(0, progressRatio)) * 220;
         this.playTone(base, base * 1.12, 0.12, 'sine', 0.12);
         this.playTone(base * 1.5, base * 1.5, 0.16, 'triangle', 0.09, 0.06);
     }
 
     public static playCategoryComplete(): void {
+        if (this.playNativeClip('category_complete', 0.90)) return;
         const notes = [523.25, 659.25, 783.99, 1046.5];
         notes.forEach((n, idx) => {
             this.playTone(n, n, 0.22, 'triangle', 0.11, idx * 0.07);
@@ -169,6 +249,7 @@ export class SoundManager {
 
     /** Clearly audible friendly double-tap wooden rattle synced to card shake animation. */
     public static playCardShake(): void {
+        if (this.playNativeClip('card_shake', 0.95)) return;
         this.playTone(340, 180, 0.075, 'triangle', 0.28, 0);
         this.playPaperNoise(0.06, 900, 520, 1.5, 0.22, 0);
         this.playTone(260, 140, 0.085, 'triangle', 0.24, 0.078);
@@ -180,10 +261,12 @@ export class SoundManager {
     }
 
     public static playUndo(): void {
+        if (this.playNativeClip('undo', 0.78)) return;
         this.playTone(420, 280, 0.09, 'sine', 0.08);
     }
 
     public static playVictory(): void {
+        if (this.playNativeClip('victory', 0.95)) return;
         const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
         chord.forEach((n, idx) => {
             this.playTone(n, n, 0.34, 'triangle', 0.12, idx * 0.08);

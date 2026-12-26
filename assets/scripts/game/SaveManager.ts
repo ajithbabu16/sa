@@ -5,6 +5,7 @@ const STORAGE_KEY_BEST = 'solitaire_associations_highest_level';
 const STORAGE_KEY_MUSIC = 'solitaire_associations_music_enabled';
 const STORAGE_KEY_SOUND = 'solitaire_associations_sound_enabled';
 const STORAGE_KEY_HAPTICS = 'solitaire_associations_haptics_enabled';
+const STORAGE_KEY_COINS = 'solitaire_associations_coins';
 
 /**
  * Persists player level progression safely across sessions on Android, Web, and Preview.
@@ -87,5 +88,25 @@ export class SaveManager {
 
     public static setHapticsEnabled(value: boolean): void {
         this.setBool(STORAGE_KEY_HAPTICS, value);
+    }
+
+    public static getCoins(): number {
+        try {
+            const raw = sys.localStorage.getItem(STORAGE_KEY_COINS);
+            if (raw === null || raw === undefined || raw === '') return 825;
+            const parsed = parseInt(raw, 10);
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : 825;
+        } catch {
+            return 825;
+        }
+    }
+
+    public static setCoins(value: number): void {
+        const safe = Math.max(0, Math.floor(value));
+        try {
+            sys.localStorage.setItem(STORAGE_KEY_COINS, String(safe));
+        } catch {
+            // Ignore storage quota errors in restricted webviews.
+        }
     }
 }

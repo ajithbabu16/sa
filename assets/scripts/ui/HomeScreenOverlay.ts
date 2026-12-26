@@ -17,6 +17,8 @@ import {
     Vec3,
 } from 'cc';
 import { SoundManager } from '../game/SoundManager';
+import { SaveManager } from '../game/SaveManager';
+import { GameUIManager } from '../game/GameUIManager';
 
 const { ccclass } = _decorator;
 
@@ -32,9 +34,11 @@ const DESIGN_HEIGHT = 3200;
 export class HomeScreenOverlay extends Component {
     public onSettingsClicked: (() => void) | null = null;
     public onPlayClicked: (() => void) | null = null;
+    public onCoinHUDClicked: (() => void) | null = null;
 
     private built = false;
     private levelLabel: Label | null = null;
+    private coinValueLabel: Label | null = null;
     private overlayOpacity: UIOpacity | null = null;
     private isTransitioning = false;
 
@@ -61,8 +65,8 @@ export class HomeScreenOverlay extends Component {
         bgSprite.sizeMode = Sprite.SizeMode.CUSTOM;
         this.node.addChild(bgNode);
 
-        resources.load('branding/game_bg/spriteFrame', SpriteFrame, (err, sf) => {
-            if (!this.isValid || err || !sf || !bgSprite.isValid) return;
+        const applyBg = (sf: SpriteFrame) => {
+            if (!this.isValid || !bgSprite.isValid) return;
             bgSprite.spriteFrame = sf;
             const rect = sf.rect;
             if (rect.width > 0 && rect.height > 0) {
@@ -72,13 +76,28 @@ export class HomeScreenOverlay extends Component {
                 );
                 bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
             }
-        });
+        };
+        const cachedBg = resources.get('branding/game_bg/spriteFrame', SpriteFrame);
+        if (cachedBg) {
+            applyBg(cachedBg);
+        } else {
+            resources.load('branding/game_bg/spriteFrame', SpriteFrame, (err, sf) => {
+                if (err || !sf) return;
+                applyBg(sf);
+            });
+        }
 
         // 2. Exact Settings gear icon at (-595, 1320), size 148 (matches puzzle screen)
         this.buildSettingsButton(-595, 1320, 148, () => {
             SoundManager.playCardLift();
             this.onSettingsClicked?.();
         });
+
+        // 2b. Exact Coin HUD at top-right (520, 1320) using CCoin.png (matches puzzle screen!)
+        const coinParts = GameUIManager.createCoinHUD(this.node, 520, 1320, SaveManager.getCoins(), () => {
+            this.onCoinHUDClicked?.();
+        });
+        this.coinValueLabel = coinParts.valueLabel;
 
         // 3. Center hero logo (aspect-preserving, exact middle position matching reference)
         this.buildCenterLogo(0, 160, 1020);
@@ -100,21 +119,39 @@ export class HomeScreenOverlay extends Component {
         sp.sizeMode = Sprite.SizeMode.CUSTOM;
         this.node.addChild(logoNode);
 
-        resources.load('ui/home/home_logo/spriteFrame', SpriteFrame, (err, sf) => {
-            if (!this.isValid || err || !sf || !sp.isValid) return;
+        const applyLogo = (sf: SpriteFrame) => {
+            if (!this.isValid || !sp.isValid) return;
             sp.spriteFrame = sf;
             const rect = sf.rect;
             if (rect.width > 0 && rect.height > 0) {
                 const h = Math.round(targetWidth * (rect.height / rect.width));
                 ut.setContentSize(targetWidth, h);
             }
-        });
+        };
+        const cachedLogo = resources.get('ui/home/home_logo/spriteFrame', SpriteFrame);
+        if (cachedLogo) {
+            applyLogo(cachedLogo);
+        } else {
+            resources.load('ui/home/home_logo/spriteFrame', SpriteFrame, (err, sf) => {
+                if (err || !sf) return;
+                applyLogo(sf);
+            });
+        }
+    }
+
+    public syncCoins(): void {
+        if (this.coinValueLabel && this.coinValueLabel.isValid) {
+            this.coinValueLabel.string = String(SaveManager.getCoins());
+        }
     }
 
     public show(levelNumber: number, animate = true): void {
         this.build();
         if (this.levelLabel && this.levelLabel.isValid) {
             this.levelLabel.string = `Level ${levelNumber}`;
+        }
+        if (this.coinValueLabel && this.coinValueLabel.isValid) {
+            this.coinValueLabel.string = String(SaveManager.getCoins());
         }
         if (!this.overlayOpacity) return;
 

@@ -1,4 +1,4 @@
-import { _decorator, Color, Component, Graphics, Label, Layers, Node, Tween, tween, UITransform, Vec3 } from 'cc';
+import { _decorator, Color, Component, Graphics, Label, Layers, Node, resources, Sprite, SpriteFrame, Tween, tween, UITransform, Vec3 } from 'cc';
 import { AssociationEngine } from './AssociationEngine';
 import { Card } from './Card';
 import { CardPlacementAnimator } from './CardPlacementAnimator';
@@ -431,6 +431,7 @@ export class BoardManager extends Component {
 
         if (hint.fromZone === 'draw' && this.drawPileNode) {
             this.tutorial.pulseNode(this.drawPileNode);
+            this.tutorial.showTapHand(new Vec3(this.layout.drawPileX, this.layout.drawPileY - 30, 0));
             return;
         }
 
@@ -445,6 +446,42 @@ export class BoardManager extends Component {
                 this.tutorial.pulseNode(node);
             }
         }
+
+        // Play the exact same ghost-card + cartoon glove drag nudge for the hinted move!
+        const topId = hint.stackIds[hint.stackIds.length - 1];
+        const topNode = this.cardNodes.get(topId);
+        const topComp = this.cardComps.get(topId);
+        if (!topNode || !topComp) return;
+
+        const fromPos = new Vec3(topNode.position.x, topNode.position.y, 0);
+        let toPos: Vec3 | null = null;
+        if (hint.toZone === 'category') {
+            const slotNode = this.categorySlotNodes[hint.toIndex];
+            if (slotNode) {
+                toPos = new Vec3(slotNode.position.x, slotNode.position.y, 0);
+            }
+        } else if (hint.toZone === 'tableau') {
+            const targetCol = this.columns.getColumn(hint.toIndex);
+            if (targetCol.length > 0) {
+                const dstNode = this.cardNodes.get(targetCol[targetCol.length - 1]);
+                if (dstNode) {
+                    toPos = new Vec3(dstNode.position.x, dstNode.position.y - 30, 0);
+                }
+            } else {
+                toPos = new Vec3(this.getColumnX(hint.toIndex), this.layout.tableauTopY, 0);
+            }
+        }
+
+        if (toPos) {
+            this.tutorial.showDragHand(
+                fromPos,
+                toPos,
+                hint.stackIds.length,
+                topComp.data,
+                this.layout.cardWidth,
+                this.layout.cardHeight
+            );
+        }
     }
 
     private clearHints(): void {
@@ -452,6 +489,9 @@ export class BoardManager extends Component {
             this.cardComps.get(id)?.setHinted(false);
         }
         this.hintedCardIds = [];
+        if (!this.ftueActive) {
+            this.tutorial.hideHand();
+        }
     }
 
     private getColumnX(colIndex: number): number {
@@ -485,31 +525,76 @@ export class BoardManager extends Component {
         this.drawStackGfx = stackNode.addComponent(Graphics);
         this.boardLayer.addChild(stackNode);
 
-        // Draw pile slot (upper right)
+        // Draw pile slot (upper right) — exact recessed "Restore Stock" slot matching reference!
         const dp = new Node('DrawPile');
         dp.layer = Layers.Enum.UI_2D;
         dp.setPosition(this.layout.drawPileX, this.layout.drawPileY, 0);
         dp.addComponent(UITransform).setContentSize(this.layout.cardWidth, this.layout.cardHeight);
         const g = dp.addComponent(Graphics);
-        g.fillColor = new Color(36, 105, 176, 255);
-        g.strokeColor = new Color(110, 184, 244, 255);
-        g.lineWidth = 6;
-        g.roundRect(-this.layout.cardWidth / 2, -this.layout.cardHeight / 2, this.layout.cardWidth, this.layout.cardHeight, 28);
+        const dhw = this.layout.cardWidth * 0.5;
+        const dhh = this.layout.cardHeight * 0.5;
+        // Bright outer sky-blue rim
+        g.fillColor = new Color(112, 186, 244, 255);
+        g.roundRect(-dhw, -dhh, this.layout.cardWidth, this.layout.cardHeight, 30);
         g.fill();
-        g.stroke();
+        // Subtle darker inner recessed bevel along top/left
+        g.fillColor = new Color(24, 82, 146, 255);
+        g.roundRect(-dhw + 6, -dhh + 6, this.layout.cardWidth - 12, this.layout.cardHeight - 12, 26);
+        g.fill();
+        // Main medium-blue inner slot face
+        g.fillColor = new Color(46, 114, 188, 255);
+        g.roundRect(-dhw + 10, -dhh + 4, this.layout.cardWidth - 20, this.layout.cardHeight - 14, 24);
+        g.fill();
 
-        // Recycle arrow glyph
-        const arrowNode = new Node('RecycleIcon');
-        arrowNode.layer = Layers.Enum.UI_2D;
-        arrowNode.addComponent(UITransform).setContentSize(120, 120);
-        const arrowLbl = arrowNode.addComponent(Label);
-        arrowLbl.string = '↻';
-        arrowLbl.fontSize = 84;
-        arrowLbl.color = new Color(145, 212, 255, 255);
-        arrowLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        arrowLbl.verticalAlign = Label.VerticalAlign.CENTER;
-        dp.addChild(arrowNode);
-        this.drawRecycleIcon = arrowNode;
+        // Restore Stock container (shown strictly when drawIds.length === 0)
+        const restoreGroup = new Node('RecycleIcon');
+        restoreGroup.layer = Layers.Enum.UI_2D;
+        restoreGroup.addComponent(UITransform).setContentSize(this.layout.cardWidth, this.layout.cardHeight);
+        dp.addChild(restoreGroup);
+
+        // Smooth counter-rotating sky-blue cycle arrows sprite
+        const arrowSpriteNode = new Node('RestoreArrows');
+        arrowSpriteNode.layer = Layers.Enum.UI_2D;
+        arrowSpriteNode.setPosition(0, this.layout.cardHeight * 0.14, 1);
+        arrowSpriteNode.addComponent(UITransform).setContentSize(
+            Math.round(this.layout.cardWidth * 0.62),
+            Math.round(this.layout.cardWidth * 0.62)
+        );
+        const arrowSp = arrowSpriteNode.addComponent(Sprite);
+        arrowSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        restoreGroup.addChild(arrowSpriteNode);
+
+        const arrowPath = 'ui/hud/restore_stock_arrows/spriteFrame';
+        const cachedArrows = resources.get(arrowPath, SpriteFrame);
+        if (cachedArrows) {
+            arrowSp.spriteFrame = cachedArrows;
+        } else {
+            resources.load(arrowPath, SpriteFrame, (err, sf) => {
+                if (!err && sf && arrowSp.isValid) {
+                    arrowSp.spriteFrame = sf;
+                }
+            });
+        }
+
+        // Crisp sky-blue "Restore\nStock" label beneath the arrows
+        const restoreLblNode = new Node('RestoreStockLabel');
+        restoreLblNode.layer = Layers.Enum.UI_2D;
+        restoreLblNode.setPosition(0, -this.layout.cardHeight * 0.25, 1);
+        restoreLblNode.addComponent(UITransform).setContentSize(this.layout.cardWidth - 28, 128);
+        const restoreLbl = restoreLblNode.addComponent(Label);
+        restoreLbl.string = 'Restore\nStock';
+        restoreLbl.fontSize = 48;
+        restoreLbl.lineHeight = 56;
+        restoreLbl.isBold = true;
+        restoreLbl.color = new Color(156, 224, 255, 255);
+        restoreLbl.enableOutline = true;
+        restoreLbl.outlineColor = new Color(20, 68, 126, 180);
+        restoreLbl.outlineWidth = 2;
+        restoreLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        restoreLbl.verticalAlign = Label.VerticalAlign.CENTER;
+        restoreGroup.addChild(restoreLblNode);
+
+        this.drawRecycleIcon = restoreGroup;
 
         // Stationary solid coral-orange card back filler shown whenever drawIds.length > 0
         // so the blue empty slot & recycle (↻) icon can NEVER flash during deals or Undos!
@@ -817,8 +902,8 @@ export class BoardManager extends Component {
      * they overlap halfway or more over a valid category slot or tableau target.
      */
     private handleStackDragging(card: Card, stackIds: string[], worldPos: Vec3): void {
-        // Stop FTUE hand nudge & ghost stack immediately as soon as player starts dragging
-        if (this.ftueActive) {
+        // Stop FTUE / Hint hand nudge & ghost stack immediately as soon as player starts dragging
+        if (this.ftueActive || this.hintedCardIds.length > 0) {
             this.tutorial.hideHand();
         }
         const ut = this.cardLayer.getComponent(UITransform);

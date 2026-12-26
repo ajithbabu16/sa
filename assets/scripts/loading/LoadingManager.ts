@@ -64,7 +64,7 @@ export class LoadingManager extends Component {
         type: [String],
         tooltip: 'Optional directories inside assets/resources/ to preload alongside the scene.',
     })
-    public preloadResourceDirs: string[] = ['branding', 'levels', 'outro'];
+    public preloadResourceDirs: string[] = ['branding', 'levels', 'outro', 'ui', 'audio'];
 
     // Sleek reference-matched pill bar proportions (1440 x 3200 portrait canvas)
     @property({ tooltip: 'Progress bar total width in design pixels.' })

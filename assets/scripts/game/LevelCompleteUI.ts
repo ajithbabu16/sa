@@ -1,5 +1,6 @@
 import {
     _decorator,
+    BlockInputEvents,
     Color,
     Component,
     director,
@@ -86,15 +87,14 @@ export class LevelCompleteUI extends Component {
         this.createUI(token);
         SoundManager.playVictory();
 
+        // IMPORTANT (Android Native/GLES bug fix): NEVER set puzzleRoot.active = false!
+        // Toggling active off/on drops cc.Graphics GPU buffers in Cocos 3.8 native JSB,
+        // making HUD pills, buttons, and category slots vanish until app restart.
+        // LevelCompleteRoot has BlockInputEvents + full-screen opaque outro_bg.png.
         if (this.puzzleRoot && this.puzzleRoot.isValid) {
             Tween.stopAllByTarget(this.puzzleRoot);
             tween(this.puzzleRoot)
                 .to(0.32, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineOut' })
-                .call(() => {
-                    if (this.isValid && token === this.runToken && this.puzzleRoot && this.puzzleRoot.isValid) {
-                        this.puzzleRoot.active = false;
-                    }
-                })
                 .start();
         }
     }
@@ -143,6 +143,7 @@ export class LevelCompleteUI extends Component {
         const root = new Node('LevelCompleteRoot');
         root.layer = Layers.Enum.UI_2D;
         root.addComponent(UITransform).setContentSize(w + 40, h + 40);
+        root.addComponent(BlockInputEvents);
         const rootOpacity = root.addComponent(UIOpacity);
         rootOpacity.opacity = 0;
         this.node.addChild(root);

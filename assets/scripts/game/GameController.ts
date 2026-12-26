@@ -1,12 +1,14 @@
-import { _decorator, Component, error, Layers, Node, tween, UIOpacity, UITransform } from 'cc';
+import { _decorator, Component, error, Layers, Node, resources, Sprite, SpriteFrame, tween, UIOpacity, UITransform } from 'cc';
 import { BoardManager } from './BoardManager';
 import { GameUIManager } from './GameUIManager';
 import { Level1Builder } from './Level1Builder';
 import { LevelCompleteUI } from './LevelCompleteUI';
 import { SaveManager } from './SaveManager';
+import { SoundManager } from './SoundManager';
 import { TutorialManager } from './TutorialManager';
 import { SettingsPopupLayout } from '../ui/SettingsPopupLayout';
 import { HomeScreenOverlay } from '../ui/HomeScreenOverlay';
+import { ShopScreenOverlay } from '../ui/ShopScreenOverlay';
 
 const { ccclass, property } = _decorator;
 
@@ -27,6 +29,7 @@ export class GameController extends Component {
     private victoryUI!: LevelCompleteUI;
     private settingsPopup!: SettingsPopupLayout;
     private homeOverlay!: HomeScreenOverlay;
+    private shopOverlay!: ShopScreenOverlay;
     private builder = new Level1Builder();
     private currentLevel = 1;
     private totalLevels = 30;
@@ -38,15 +41,39 @@ export class GameController extends Component {
 
     private async bootstrap(): Promise<void> {
         try {
-            // Wrap gameplay UI & board inside puzzleRoot starting invisible (0) so there is
-            // ZERO empty blue-screen flash while levels/UI assemble, then fade smoothly in!
+            // Preload native Android AudioSource WAV SFX immediately
+            SoundManager.preload(this.node);
+
+            // Synchronous Frame-0 handoff cover using the cached loading_screen.png so
+            // ZERO bare blue camera clear color ever flashes while levels.json initializes!
+            const handoffNode = new Node('LoadingHandoffCover');
+            handoffNode.layer = Layers.Enum.UI_2D;
+            const handoffUT = handoffNode.addComponent(UITransform);
+            handoffUT.setContentSize(1480, 3240);
+            const handoffOp = handoffNode.addComponent(UIOpacity);
+            handoffOp.opacity = 255;
+            const handoffSp = handoffNode.addComponent(Sprite);
+            handoffSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            const cachedLoading = resources.get('branding/loading_screen/spriteFrame', SpriteFrame);
+            if (cachedLoading) {
+                handoffSp.spriteFrame = cachedLoading;
+                const r = cachedLoading.rect;
+                if (r.width > 0 && r.height > 0) {
+                    const coverScale = Math.max(1480 / r.width, 3240 / r.height);
+                    handoffUT.setContentSize(r.width * coverScale, r.height * coverScale);
+                }
+            }
+            this.node.addChild(handoffNode);
+
+            // Wrap gameplay UI & board inside puzzleRoot starting visible (255)
             const puzzleRoot = new Node('PuzzleRoot');
             puzzleRoot.layer = Layers.Enum.UI_2D;
             puzzleRoot.addComponent(UITransform).setContentSize(1440, 3200);
             const puzzleOpacity = puzzleRoot.addComponent(UIOpacity);
-            puzzleOpacity.opacity = 0;
+            puzzleOpacity.opacity = 255;
             this.node.addChild(puzzleRoot);
             this.puzzleRoot = puzzleRoot;
+            handoffNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager = puzzleRoot.addComponent(GameUIManager);
             this.boardManager = puzzleRoot.addComponent(BoardManager);
@@ -77,12 +104,21 @@ export class GameController extends Component {
             this.settingsPopup = settingsNode.addComponent(SettingsPopupLayout);
             this.settingsPopup.preload();
 
+            // Dedicated ShopScreen overlay (opened by tapping Coin HUD on Puzzle or Home screen)
+            const shopNode = new Node('ShopScreen');
+            shopNode.layer = Layers.Enum.UI_2D;
+            shopNode.active = false;
+            this.node.addChild(shopNode);
+            this.shopOverlay = shopNode.addComponent(ShopScreenOverlay);
+            this.shopOverlay.build();
+
             const data = await this.builder.init(puzzleRoot, this.uiManager, this.boardManager, this.tutorial);
             this.totalLevels = data.levels.length;
             this.victoryUI.totalLevels = this.totalLevels;
 
             victoryNode.setSiblingIndex(this.node.children.length - 1);
             homeNode.setSiblingIndex(this.node.children.length - 1);
+            shopNode.setSiblingIndex(this.node.children.length - 1);
             settingsNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
@@ -90,6 +126,9 @@ export class GameController extends Component {
             this.uiManager.onSettingsClicked = () => {
                 this.settingsPopup.setHomeMode(false);
                 this.settingsPopup.openPopup();
+            };
+            this.uiManager.onCoinHUDClicked = () => {
+                this.shopOverlay.open(true);
             };
 
             this.settingsPopup.onHomeClicked = () => {
@@ -102,9 +141,17 @@ export class GameController extends Component {
                 this.settingsPopup.setHomeMode(true);
                 this.settingsPopup.openPopup();
             };
+            this.homeOverlay.onCoinHUDClicked = () => {
+                this.shopOverlay.open(true);
+            };
 
             this.homeOverlay.onPlayClicked = () => {
                 this.homeOverlay.hide(true);
+            };
+
+            this.shopOverlay.onCloseClicked = () => {
+                this.uiManager.setCoins(SaveManager.getCoins());
+                this.homeOverlay.syncCoins();
             };
 
             this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
@@ -124,12 +171,17 @@ export class GameController extends Component {
             const safeStart = Math.min(Math.max(1, savedLevel), this.totalLevels);
             this.loadLevel(safeStart);
 
-            // Fade smoothly in on next frame once background, HUD, and cards are all in place
+            // Keep handoff cover on top, then smoothly dissolve straight into the built level!
+            handoffNode.setSiblingIndex(this.node.children.length - 1);
             this.scheduleOnce(() => {
-                tween(puzzleOpacity)
-                    .to(0.28, { opacity: 255 }, { easing: 'quadOut' })
+                if (!handoffNode.isValid) return;
+                tween(handoffOp)
+                    .to(0.28, { opacity: 0 }, { easing: 'sineOut' })
+                    .call(() => {
+                        if (handoffNode.isValid) handoffNode.destroy();
+                    })
                     .start();
-            }, 0.04);
+            }, 0.05);
         } catch (err) {
             error('[GameController] Failed to initialize game:', err);
         }

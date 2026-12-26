@@ -16,6 +16,7 @@ import {
     Vec3,
 } from 'cc';
 import { SoundManager } from './SoundManager';
+import { SaveManager } from './SaveManager';
 
 const { ccclass } = _decorator;
 
@@ -37,6 +38,8 @@ export class GameUIManager extends Component {
     private toastNode: Node | null = null;
     private toastLabel: Label | null = null;
     private settingsButtonNode: Node | null = null;
+    private coinHUDNode: Node | null = null;
+    private coinValueLabel: Label | null = null;
     private bottomControlNodes: Node[] = [];
 
     public onHintClicked: (() => void) | null = null;
@@ -44,6 +47,7 @@ export class GameUIManager extends Component {
     public onRestartClicked: (() => void) | null = null;
     public onDebugFinishClicked: (() => void) | null = null;
     public onSettingsClicked: (() => void) | null = null;
+    public onCoinHUDClicked: (() => void) | null = null;
 
     public buildHUD(parent: Node, width: number, height: number): void {
         // Full-screen gradient background image (no solid Graphics color fill)
@@ -57,20 +61,28 @@ export class GameUIManager extends Component {
         parent.addChild(bgNode);
         bgNode.setSiblingIndex(0);
 
-        resources.load('branding/game_bg/spriteFrame', SpriteFrame, (err, sf) => {
-            if (err || !sf) {
-                console.error('[GameUIManager] Missing assets/resources/branding/game_bg.png', err);
-                return;
+        const applyBg = (sf: SpriteFrame) => {
+            if (!bgSprite.isValid) return;
+            bgSprite.spriteFrame = sf;
+            const rect = sf.rect;
+            if (rect.width > 0 && rect.height > 0) {
+                const coverScale = Math.max((width + 40) / rect.width, (height + 40) / rect.height);
+                bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
             }
-            if (bgSprite.isValid) {
-                bgSprite.spriteFrame = sf;
-                const rect = sf.rect;
-                if (rect.width > 0 && rect.height > 0) {
-                    const coverScale = Math.max((width + 40) / rect.width, (height + 40) / rect.height);
-                    bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
+        };
+
+        const cachedBg = resources.get('branding/game_bg/spriteFrame', SpriteFrame);
+        if (cachedBg) {
+            applyBg(cachedBg);
+        } else {
+            resources.load('branding/game_bg/spriteFrame', SpriteFrame, (err, sf) => {
+                if (err || !sf) {
+                    console.error('[GameUIManager] Missing assets/resources/branding/game_bg.png', err);
+                    return;
                 }
-            }
-        });
+                applyBg(sf);
+            });
+        }
 
         const topY = 1320;
 
@@ -84,6 +96,13 @@ export class GameUIManager extends Component {
 
         // 2. Top-Center "Level X" arch tab + Split "Moves | COUNT" Double Capsule
         this.buildCenterMovesHUD(parent, 0, topY);
+
+        // 3. Top-Right Coin HUD (CCoin.png + dark slate-blue pill + green "+" badge, right edge flush at +669)
+        const coinParts = GameUIManager.createCoinHUD(parent, 520, topY, SaveManager.getCoins(), () => {
+            this.onCoinHUDClicked?.();
+        });
+        this.coinHUDNode = coinParts.root;
+        this.coinValueLabel = coinParts.valueLabel;
 
         // Compact Debug Finish button tucked cleanly at bottom-left beside Reset
         // so the ENTIRE top bar matches Screenshots 1–3 with zero clutter!
@@ -163,6 +182,15 @@ export class GameUIManager extends Component {
     public setSettingsButtonVisible(visible: boolean): void {
         if (this.settingsButtonNode && this.settingsButtonNode.isValid) {
             this.settingsButtonNode.active = visible;
+        }
+        if (this.coinHUDNode && this.coinHUDNode.isValid) {
+            this.coinHUDNode.active = visible;
+        }
+    }
+
+    public setCoins(coins: number): void {
+        if (this.coinValueLabel && this.coinValueLabel.isValid) {
+            this.coinValueLabel.string = String(Math.max(0, Math.floor(coins)));
         }
     }
 
@@ -467,7 +495,128 @@ export class GameUIManager extends Component {
     /**
      * Exact match to Screenshot 2: dark slate-blue coin capsule + golden diamond coin + green "+" badge.
      */
-    private buildCoinHUD(parent: Node, x: number, y: number, amountText: string): Node {
+    /**
+     * Exact match to reference Screenshots 1–3 using the user's real CCoin.png asset:
+     * dark slate-blue capsule + crisp gold "W" coin + glossy green "+" badge.
+     */
+    public static createCoinHUD(
+        parent: Node,
+        x: number,
+        y: number,
+        amount: number,
+        onClick?: () => void
+    ): { root: Node; valueLabel: Label } {
+        const root = new Node('CoinHUD');
+        root.layer = Layers.Enum.UI_2D;
+        root.setPosition(x, y, 5);
+        root.addComponent(UITransform).setContentSize(304, 134);
+        parent.addChild(root);
+
+        const rootOp = root.addComponent(UIOpacity);
+        rootOp.opacity = 0;
+
+        const capPath = 'ui/hud/coin_capsule/spriteFrame';
+        const coinPath = 'ui/hud/CCoin/spriteFrame';
+        const plusPath = 'ui/hud/coin_plus/spriteFrame';
+
+        // Dark slate-blue horizontal stadium capsule (pure Sprite — zero Graphics fade glitch on transitions!)
+        const capW = 248;
+        const capH = 88;
+        const cap = new Node('CoinCapsule');
+        cap.layer = Layers.Enum.UI_2D;
+        cap.setPosition(36, 0, 0);
+        cap.addComponent(UITransform).setContentSize(capW, capH);
+        const capSp = cap.addComponent(Sprite);
+        capSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        root.addChild(cap);
+
+        const lblNode = new Node('CoinValue');
+        lblNode.layer = Layers.Enum.UI_2D;
+        lblNode.setPosition(22, 1, 1);
+        lblNode.addComponent(UITransform).setContentSize(148, 56);
+        const valueLabel = lblNode.addComponent(Label);
+        valueLabel.string = String(Math.max(0, Math.floor(amount)));
+        valueLabel.fontSize = 42;
+        valueLabel.lineHeight = 50;
+        valueLabel.isBold = true;
+        valueLabel.color = Color.WHITE;
+        valueLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
+        valueLabel.verticalAlign = Label.VerticalAlign.CENTER;
+        valueLabel.overflow = Label.Overflow.SHRINK;
+        cap.addChild(lblNode);
+
+        // Real CCoin.png Sprite overlapping left edge of capsule
+        const coin = new Node('CoinIcon');
+        coin.layer = Layers.Enum.UI_2D;
+        coin.setPosition(-82, 0, 2);
+        const coinUT = coin.addComponent(UITransform);
+        coinUT.setContentSize(128, 128);
+        const coinSp = coin.addComponent(Sprite);
+        coinSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        root.addChild(coin);
+
+        // Exact glossy green "+" badge PNG (NO white outer ring, pure Sprite for smooth fade!)
+        const plus = new Node('CoinPlusBadge');
+        plus.layer = Layers.Enum.UI_2D;
+        plus.setPosition(-42, -38, 4);
+        plus.addComponent(UITransform).setContentSize(64, 64);
+        const plusSp = plus.addComponent(Sprite);
+        plusSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        root.addChild(plus);
+
+        // Atomic Frame-0 binding: apply cached sprites synchronously FIRST so CoinHUD
+        // NEVER flashes bare "825" text or pops in piece-by-piece on launch / relaunch!
+        let remaining = 3;
+        const markReady = () => {
+            remaining--;
+            if (remaining <= 0 && rootOp.isValid) {
+                rootOp.opacity = 255;
+            }
+        };
+
+        const bindSprite = (path: string, sp: Sprite) => {
+            const cached = resources.get(path, SpriteFrame);
+            if (cached) {
+                if (sp.isValid) sp.spriteFrame = cached;
+                markReady();
+                return;
+            }
+            resources.load(path, SpriteFrame, (err, sf) => {
+                if (!err && sf && sp.isValid) {
+                    sp.spriteFrame = sf;
+                }
+                markReady();
+            });
+        };
+
+        bindSprite(capPath, capSp);
+        bindSprite(coinPath, coinSp);
+        bindSprite(plusPath, plusSp);
+
+        // Whole-HUD tap feedback
+        root.on(Node.EventType.TOUCH_START, () => {
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(root);
+            tween(root).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+        });
+        root.on(Node.EventType.TOUCH_END, () => {
+            SoundManager.playCardLift();
+            Tween.stopAllByTarget(root);
+            tween(root)
+                .to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' })
+                .to(0.10, { scale: new Vec3(1.05, 1.05, 1) }, { easing: 'backOut' })
+                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .start();
+            onClick?.();
+        });
+
+        return { root, valueLabel };
+    }
+
+    private buildCoinHUDUnused(parent: Node, x: number, y: number, amountText: string): Node {
         const root = new Node('CoinHUD');
         root.layer = Layers.Enum.UI_2D;
         root.setPosition(x, y, 5);
