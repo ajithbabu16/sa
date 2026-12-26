@@ -62,7 +62,10 @@ export class LevelCompleteUI extends Component {
         }
     }
 
-    /** Smoothly fades out the puzzle board, then presents the Outro screen with victory fanfare. */
+    /**
+     * Smoothly dissolves the Outro screen over the ENTIRE puzzle board (Sprites + Labels + Graphics
+     * all fade uniformly with zero Cocos 3.8 Graphics UIOpacity glitches!), then hides puzzleRoot.
+     */
     public show(levelNumber?: number): void {
         if (this.isTransitioning) {
             return;
@@ -76,26 +79,23 @@ export class LevelCompleteUI extends Component {
         const token = this.runToken;
         this.node.active = true;
         this.node.layer = Layers.Enum.UI_2D;
+        if (this.node.parent) {
+            this.node.setSiblingIndex(this.node.parent.children.length - 1);
+        }
 
-        const openOutro = () => {
-            if (!this.isValid || token !== this.runToken) return;
-            this.createUI(token);
-            SoundManager.playVictory();
-        };
+        this.createUI(token);
+        SoundManager.playVictory();
 
         if (this.puzzleRoot && this.puzzleRoot.isValid) {
-            const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
             Tween.stopAllByTarget(this.puzzleRoot);
-            Tween.stopAllByTarget(pOp);
             tween(this.puzzleRoot)
-                .to(0.24, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineIn' })
+                .to(0.32, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineOut' })
+                .call(() => {
+                    if (this.isValid && token === this.runToken && this.puzzleRoot && this.puzzleRoot.isValid) {
+                        this.puzzleRoot.active = false;
+                    }
+                })
                 .start();
-            tween(pOp)
-                .to(0.26, { opacity: 0 }, { easing: 'quadOut' })
-                .call(openOutro)
-                .start();
-        } else {
-            openOutro();
         }
     }
 
@@ -109,6 +109,7 @@ export class LevelCompleteUI extends Component {
 
         if (this.puzzleRoot && this.puzzleRoot.isValid) {
             Tween.stopAllByTarget(this.puzzleRoot);
+            this.puzzleRoot.active = true;
             this.puzzleRoot.setScale(1, 1, 1);
             const pOp = this.puzzleRoot.getComponent(UIOpacity);
             if (pOp && pOp.isValid) {
@@ -152,29 +153,28 @@ export class LevelCompleteUI extends Component {
 
         const cardY = -Math.min(h * 0.015, 45);
 
-        // 2. Continuously ROTATING warm golden sunburst sheen rays behind the Victory card stack!
-        const raysNode = new Node('RotatingSunburst');
-        raysNode.layer = Layers.Enum.UI_2D;
-        raysNode.setPosition(0, cardY, 1);
-        raysNode.addComponent(UITransform).setContentSize(1100, 1100);
-        const raysGfx = raysNode.addComponent(Graphics);
-        const rayCount = 12;
-        for (let i = 0; i < rayCount; i++) {
-            const a = (i / rayCount) * Math.PI * 2;
-            const halfSpread = 0.14;
-            const rInner = 90;
-            const rOuter = 540;
-            raysGfx.fillColor = new Color(255, 242, 178, 72);
-            raysGfx.moveTo(Math.cos(a) * rInner, Math.sin(a) * rInner);
-            raysGfx.lineTo(Math.cos(a - halfSpread) * rOuter, Math.sin(a - halfSpread) * rOuter);
-            raysGfx.lineTo(Math.cos(a + halfSpread) * rOuter, Math.sin(a + halfSpread) * rOuter);
-            raysGfx.close();
-            raysGfx.fill();
-        }
+        // 2. Continuously ROTATING soft-feathered golden ray wheel behind the Victory card stack!
+        const raysNode = this.loadSpriteNode(
+            root,
+            'outro/outro_rays/spriteFrame',
+            'RotatingSunburst',
+            0,
+            cardY,
+            1240,
+            1240,
+            1,
+            false,
+            token
+        );
         const raysOp = raysNode.addComponent(UIOpacity);
-        raysOp.opacity = 185;
-        root.addChild(raysNode);
-        tween(raysNode).by(18, { angle: -360 }).repeatForever().start();
+        raysOp.opacity = 225;
+        tween(raysNode).by(14, { angle: -360 }).repeatForever().start();
+        tween(raysOp)
+            .to(2.0, { opacity: 255 }, { easing: 'sineInOut' })
+            .to(2.0, { opacity: 175 }, { easing: 'sineInOut' })
+            .union()
+            .repeatForever()
+            .start();
 
         // Soft pulsing warm golden halo ring
         const glowRing = this.loadSpriteNode(root, 'ui/feedback/gold_glow_ring/spriteFrame', 'OutroGlowRing', 0, cardY, 780, 780, 1, false, token);
@@ -308,27 +308,28 @@ export class LevelCompleteUI extends Component {
             );
         }
 
-        // 5. Crisp twinkling 4-point golden sparkles around card stack
+        // 5. Crisp twinkling 4-point concave golden sparkles around card stack
         const sparkleCoords: [number, number, number][] = [
-            [-cw * 0.90, cardY + ch * 0.38, 86],
-            [cw * 0.92, cardY + ch * 0.28, 76],
-            [-cw * 0.94, cardY - ch * 0.34, 68],
-            [cw * 0.90, cardY - ch * 0.40, 82],
+            [-cw * 0.92, cardY + ch * 0.42, 102],
+            [cw * 0.94, cardY + ch * 0.30, 88],
+            [-cw * 0.96, cardY - ch * 0.34, 78],
+            [cw * 0.92, cardY - ch * 0.42, 96],
+            [-cw * 0.56, cardY + ch * 0.58, 66],
         ];
         sparkleCoords.forEach(([sx, sy, sz], i) => {
             const sp = this.loadSpriteNode(root, 'ui/feedback/gold_sparkle/spriteFrame', `Sparkle_${i}`, sx, sy, sz, sz, 5, false, token);
             const sop = sp.addComponent(UIOpacity);
             sop.opacity = 0;
-            sp.setScale(0.35, 0.35, 1);
+            sp.setScale(0.28, 0.28, 1);
             tween(sp)
-                .delay(0.35 + i * 0.22)
-                .to(0.55, { scale: new Vec3(1.12, 1.12, 1), angle: 12 }, { easing: 'sineOut' })
-                .to(0.55, { scale: new Vec3(0.35, 0.35, 1), angle: 0 }, { easing: 'sineIn' })
+                .delay(0.30 + i * 0.24)
+                .to(0.55, { scale: new Vec3(1.14, 1.14, 1), angle: 8 }, { easing: 'sineOut' })
+                .to(0.55, { scale: new Vec3(0.28, 0.28, 1), angle: -4 }, { easing: 'sineIn' })
                 .union()
                 .repeatForever()
                 .start();
             tween(sop)
-                .delay(0.35 + i * 0.22)
+                .delay(0.30 + i * 0.24)
                 .to(0.55, { opacity: 255 }, { easing: 'sineOut' })
                 .to(0.55, { opacity: 0 }, { easing: 'sineIn' })
                 .union()
@@ -563,15 +564,8 @@ export class LevelCompleteUI extends Component {
     }
 
     private proceed(isFinalOutro: boolean): void {
-        // Immediately stop all tweens & hide the Outro (prevents Cocos 3.8 Graphics
-        // from ignoring parent UIOpacity during fade-out and leaving a blank card).
+        // Restore puzzleRoot & cleanly hide the Outro so there is NEVER a blank lingering card.
         this.hide();
-
-        if (this.puzzleRoot && this.puzzleRoot.isValid) {
-            const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
-            Tween.stopAllByTarget(pOp);
-            pOp.opacity = 0;
-        }
 
         if (isFinalOutro && this.onReplayAllCallback) {
             this.onReplayAllCallback();
@@ -579,14 +573,6 @@ export class LevelCompleteUI extends Component {
             this.onContinueCallback(this.nextLevel);
         } else if (this.nextLevelScene) {
             director.loadScene(this.nextLevelScene);
-            return;
-        }
-
-        // Smoothly fade the newly loaded puzzle screen in
-        if (this.puzzleRoot && this.puzzleRoot.isValid) {
-            const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
-            Tween.stopAllByTarget(pOp);
-            tween(pOp).to(0.24, { opacity: 255 }, { easing: 'quadOut' }).start();
         }
     }
 

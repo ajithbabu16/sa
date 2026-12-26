@@ -6,6 +6,7 @@ import {
     resources,
     Sprite,
     SpriteFrame,
+    Tween,
     tween,
     UIOpacity,
     UITransform,
@@ -57,6 +58,7 @@ export class CardFeedbackAnimator extends Component {
     private placementIndex = 0;
     private completionIndex = 0;
     private completedCategoryIds = new Set<string>();
+    private activeNodes: Node[] = [];
     private loaded = false;
 
     public initialize(layer: Node): void {
@@ -102,6 +104,33 @@ export class CardFeedbackAnimator extends Component {
 
     public resetForNewLevel(): void {
         this.completedCategoryIds.clear();
+        this.clearAllActiveEffects();
+    }
+
+    /** Stops and destroys any in-flight emojis/rings so none bleed across levels. */
+    public clearAllActiveEffects(): void {
+        for (const n of this.activeNodes) {
+            if (n && n.isValid) {
+                Tween.stopAllByTarget(n);
+                const op = n.getComponent(UIOpacity);
+                if (op && op.isValid) {
+                    Tween.stopAllByTarget(op);
+                }
+                n.destroy();
+            }
+        }
+        this.activeNodes = [];
+    }
+
+    private untrackNode(node: Node): void {
+        const idx = this.activeNodes.indexOf(node);
+        if (idx >= 0) {
+            this.activeNodes.splice(idx, 1);
+        }
+    }
+
+    protected onDestroy(): void {
+        this.clearAllActiveEffects();
     }
 
     /** Call after a valid card snaps into a category slot or matching tableau stack. */
@@ -211,6 +240,7 @@ export class CardFeedbackAnimator extends Component {
         op.opacity = 0;
         node.setScale(new Vec3(0.32, 0.32, 1));
         this.feedbackLayer.addChild(node);
+        this.activeNodes.push(node);
         node.setSiblingIndex(this.feedbackLayer.children.length - 1);
 
         const end = new Vec3(localPos.x, localPos.y + rise, localPos.z);
@@ -229,6 +259,7 @@ export class CardFeedbackAnimator extends Component {
                 tween(op)
                     .to(0.22, { opacity: 0 }, { easing: 'sineIn' })
                     .call(() => {
+                        this.untrackNode(node);
                         if (node.isValid) node.destroy();
                     })
                     .start();
@@ -251,6 +282,7 @@ export class CardFeedbackAnimator extends Component {
         op.opacity = 240;
         node.setScale(new Vec3(0.42, 0.42, 1));
         this.feedbackLayer.addChild(node);
+        this.activeNodes.push(node);
 
         tween(node)
             .to(duration, { scale: new Vec3(1.32, 1.32, 1) }, { easing: 'quadOut' })
@@ -258,6 +290,7 @@ export class CardFeedbackAnimator extends Component {
         tween(op)
             .to(duration, { opacity: 0 }, { easing: 'quadOut' })
             .call(() => {
+                this.untrackNode(node);
                 if (node.isValid) node.destroy();
             })
             .start();
