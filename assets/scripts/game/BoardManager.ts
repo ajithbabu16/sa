@@ -1112,7 +1112,6 @@ export class BoardManager extends Component {
         const slot = this.categories.getSlot(slotIndex);
         if (!slot) return;
         const slotNode = this.categorySlotNodes[slotIndex];
-        this.uiManager.showToast(`${slot.categoryName} completed!`, 1.6);
         if (slot.categoryId && slotNode) {
             this.feedbackAnimator?.playCategoryComplete(slot.categoryId, slotNode.position);
         }
@@ -1134,6 +1133,7 @@ export class BoardManager extends Component {
 
             if (doneCats >= totalCats) {
                 this.isBusy = true;
+                this.tutorial.hide();
                 this.scheduleOnce(() => {
                     this.onLevelWon?.(this.currentLevelNumber);
                 }, 0.25);

@@ -10,6 +10,7 @@ import {
     resources,
     Sprite,
     SpriteFrame,
+    Tween,
     tween,
     UIOpacity,
     UITransform,
@@ -21,12 +22,12 @@ import { SoundManager } from './SoundManager';
 const { ccclass, property } = _decorator;
 
 /**
- * Pixel-accurate Level Complete Outro matching Screenshot 2 + Level 30 "Coming Soon..." finale.
- * Loads real PNG sprites from assets/resources/outro/:
- *   - ribbon_top.png
- *   - ribbon_bottom.png
- *   - crown.png
- *   - emoji_victory.png
+ * Studio-quality Victory Outro screen matching the reference design across Levels 1–30:
+ * - Full-screen radiant sunburst, top party bunting, confetti, and bottom floral corners (outro_bg.png).
+ * - Continuously rotating golden sunburst sheen rays behind the Victory card stack.
+ * - Gleaming royal crown + red-and-cream ribbon banner (outro_ribbon_banner.png) with centered Level text.
+ * - Smooth fade/scale entrance for the gold-bordered Victory card stack (zero thin-sliver flash).
+ * - Crisp twinkling 4-point golden sparkles and clean fade-out transition directly into the next level.
  */
 @ccclass('LevelCompleteUI')
 export class LevelCompleteUI extends Component {
@@ -53,6 +54,7 @@ export class LevelCompleteUI extends Component {
 
     private root: Node | null = null;
     private isTransitioning = false;
+    private runToken = 0;
 
     protected start(): void {
         if (this.autoBuildOnStart) {
@@ -70,20 +72,27 @@ export class LevelCompleteUI extends Component {
             this.nextLevel = levelNumber + 1;
         }
         this.isTransitioning = false;
+        this.runToken++;
+        const token = this.runToken;
         this.node.active = true;
         this.node.layer = Layers.Enum.UI_2D;
 
         const openOutro = () => {
-            this.createUI();
+            if (!this.isValid || token !== this.runToken) return;
+            this.createUI(token);
             SoundManager.playVictory();
         };
 
         if (this.puzzleRoot && this.puzzleRoot.isValid) {
             const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
-            tween(this.puzzleRoot).to(0.22, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineIn' }).start();
+            Tween.stopAllByTarget(this.puzzleRoot);
+            Tween.stopAllByTarget(pOp);
+            tween(this.puzzleRoot)
+                .to(0.24, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineIn' })
+                .start();
             tween(pOp)
                 .to(0.26, { opacity: 0 }, { easing: 'quadOut' })
-                .call(() => openOutro())
+                .call(openOutro)
                 .start();
         } else {
             openOutro();
@@ -91,19 +100,38 @@ export class LevelCompleteUI extends Component {
     }
 
     public hide(): void {
+        this.runToken++;
+        this.stopAllTweensRecursive(this.root);
         this.node.removeAllChildren();
         this.root = null;
         this.isTransitioning = false;
         this.node.active = false;
 
         if (this.puzzleRoot && this.puzzleRoot.isValid) {
+            Tween.stopAllByTarget(this.puzzleRoot);
             this.puzzleRoot.setScale(1, 1, 1);
             const pOp = this.puzzleRoot.getComponent(UIOpacity);
-            if (pOp) pOp.opacity = 255;
+            if (pOp && pOp.isValid) {
+                Tween.stopAllByTarget(pOp);
+                pOp.opacity = 255;
+            }
         }
     }
 
-    private createUI(): void {
+    private stopAllTweensRecursive(node: Node | null): void {
+        if (!node || !node.isValid) return;
+        Tween.stopAllByTarget(node);
+        const op = node.getComponent(UIOpacity);
+        if (op && op.isValid) {
+            Tween.stopAllByTarget(op);
+        }
+        for (const child of node.children) {
+            this.stopAllTweensRecursive(child);
+        }
+    }
+
+    private createUI(token: number): void {
+        this.stopAllTweensRecursive(this.root);
         this.node.removeAllChildren();
 
         const visible = view.getVisibleSize();
@@ -119,108 +147,321 @@ export class LevelCompleteUI extends Component {
         this.node.addChild(root);
         this.root = root;
 
-        // Warm ivory background matching Screenshot 2
-        this.rect(root, 'CreamBackground', 0, 0, w + 40, h + 40, new Color(255, 249, 239, 255));
+        // 1. Full-screen radiant sunburst + bunting + corner daisies background
+        this.coverSprite(root, 'outro/outro_bg/spriteFrame', 'OutroBg', w + 40, h + 40, 0, token);
 
-        // Soft warm radial halo behind the Victory card stack
-        this.softGlow(root, 'WarmHalo', 0, h * 0.01, Math.min(w, h) * 0.34);
+        const cardY = -Math.min(h * 0.015, 45);
 
-        // Real PNG bunting ribbons across top edge (Screenshot 2 exact drape)
-        const ribbonW = w * 1.06;
-        const ribbonH = ribbonW * (420 / 1200);
-        this.sprite(root, 'ribbon_top', 0, h * 0.435, ribbonW, ribbonH);
-        this.sprite(root, 'ribbon_bottom', 0, h * 0.365, ribbonW, ribbonH);
+        // 2. Continuously ROTATING warm golden sunburst sheen rays behind the Victory card stack!
+        const raysNode = new Node('RotatingSunburst');
+        raysNode.layer = Layers.Enum.UI_2D;
+        raysNode.setPosition(0, cardY, 1);
+        raysNode.addComponent(UITransform).setContentSize(1100, 1100);
+        const raysGfx = raysNode.addComponent(Graphics);
+        const rayCount = 12;
+        for (let i = 0; i < rayCount; i++) {
+            const a = (i / rayCount) * Math.PI * 2;
+            const halfSpread = 0.14;
+            const rInner = 90;
+            const rOuter = 540;
+            raysGfx.fillColor = new Color(255, 242, 178, 72);
+            raysGfx.moveTo(Math.cos(a) * rInner, Math.sin(a) * rInner);
+            raysGfx.lineTo(Math.cos(a - halfSpread) * rOuter, Math.sin(a - halfSpread) * rOuter);
+            raysGfx.lineTo(Math.cos(a + halfSpread) * rOuter, Math.sin(a + halfSpread) * rOuter);
+            raysGfx.close();
+            raysGfx.fill();
+        }
+        const raysOp = raysNode.addComponent(UIOpacity);
+        raysOp.opacity = 185;
+        root.addChild(raysNode);
+        tween(raysNode).by(18, { angle: -360 }).repeatForever().start();
 
-        // Title ("Level 1\ncompleted !" or "All 30 Levels\nCompleted !")
-        const line1 = isFinalOutro ? 'All 30 Levels' : `Level ${this.completedLevel}`;
-        const line2 = isFinalOutro ? 'Completed !' : 'completed !';
-        const titleSize = Math.round(h * 0.036);
-        this.label(root, line1, 0, h * 0.238, w * 0.86, h * 0.055, titleSize, new Color(91, 57, 40, 255), true);
-        this.label(root, line2, 0, h * 0.175, w * 0.9, h * 0.055, titleSize, new Color(91, 57, 40, 255), true);
+        // Soft pulsing warm golden halo ring
+        const glowRing = this.loadSpriteNode(root, 'ui/feedback/gold_glow_ring/spriteFrame', 'OutroGlowRing', 0, cardY, 780, 780, 1, false, token);
+        const glowOp = glowRing.addComponent(UIOpacity);
+        glowOp.opacity = 120;
+        tween(glowRing)
+            .to(1.8, { scale: new Vec3(1.10, 1.10, 1) }, { easing: 'sineInOut' })
+            .to(1.8, { scale: new Vec3(0.95, 0.95, 1) }, { easing: 'sineInOut' })
+            .union()
+            .repeatForever()
+            .start();
+        tween(glowOp)
+            .to(1.8, { opacity: 205 }, { easing: 'sineInOut' })
+            .to(1.8, { opacity: 95 }, { easing: 'sineInOut' })
+            .union()
+            .repeatForever()
+            .start();
 
-        // Tilted card stack with gold-bordered front Victory card
-        const cardY = -h * 0.005;
-        const cw = Math.min(w * 0.365, 520);
-        const ch = cw * 1.38;
+        // 3. Crown + Red/Cream celebration ribbon banner with properly centered text
+        const ribbonW = Math.min(w * 0.90, 1260);
+        const ribbonH = ribbonW * (496 / 1036); // Exact image aspect ratio (1036x496)!
+        const ribbonY = Math.min(h * 0.255, 810);
+        const bannerContainer = new Node('RibbonBannerContainer');
+        bannerContainer.layer = Layers.Enum.UI_2D;
+        bannerContainer.setPosition(0, ribbonY, 4);
+        bannerContainer.addComponent(UITransform).setContentSize(ribbonW, ribbonH);
+        const bannerOp = bannerContainer.addComponent(UIOpacity);
+        bannerOp.opacity = 0;
+        root.addChild(bannerContainer);
 
-        this.card(root, 'BackCardLeft', -cw * 0.21, cardY - ch * 0.02, cw * 0.94, ch * 0.94, -12, false);
-        this.card(root, 'BackCardRight', cw * 0.21, cardY - ch * 0.01, cw * 0.94, ch * 0.94, 11, false);
-        const front = this.card(root, 'VictoryCard', 0, cardY, cw, ch, -3, true);
-
-        // Real PNG crown & victory laughing face on front card
-        this.sprite(front, 'crown', 0, ch * 0.33, cw * 0.24, cw * 0.24 * (300 / 512));
-        this.sprite(front, 'emoji_victory', 0, ch * 0.02, cw * 0.56, cw * 0.56);
-        this.label(
-            front,
-            isFinalOutro ? 'Coming Soon!' : 'Victory!',
+        this.loadSpriteNode(
+            bannerContainer,
+            'outro/outro_ribbon_banner/spriteFrame',
+            'RibbonSprite',
             0,
-            -ch * 0.33,
-            cw * 0.88,
-            ch * 0.16,
-            isFinalOutro ? Math.round(cw * 0.115) : Math.round(cw * 0.145),
-            new Color(91, 65, 52, 255),
-            true
+            0,
+            ribbonW,
+            ribbonH,
+            0,
+            true,
+            token
         );
 
+        // Centered cleanly inside the cream ribbon body (raised so it NEVER touches the bottom trim!)
+        const topLine = isFinalOutro ? 'All 30 Levels' : `Level ${this.completedLevel}`;
+        const botLine = 'Completed!';
+        const titleFontSize = Math.round(Math.min(w * 0.048, 68));
+        const titleNode = this.makeLabel(
+            bannerContainer,
+            'BannerTitle',
+            `${topLine}\n${botLine}`,
+            0,
+            -ribbonH * 0.04,
+            ribbonW * 0.56,
+            ribbonH * 0.36,
+            titleFontSize,
+            new Color(102, 56, 28, 255),
+            true
+        );
+        const tLbl = titleNode.getComponent(Label)!;
+        tLbl.lineHeight = Math.round(titleFontSize * 1.12);
+        tLbl.enableOutline = true;
+        tLbl.outlineColor = new Color(255, 246, 224, 255);
+        tLbl.outlineWidth = 4;
+
+        // 4. Fanned Victory Card Stack with smooth fade + pop entrance
+        const cw = Math.min(w * 0.39, 540);
+        const ch = cw * 1.38;
+
+        const backLeft = this.buildCard(root, 'BackCardLeft', -cw * 0.24, cardY - ch * 0.02, cw * 0.94, ch * 0.94, -14, false);
+        const backRight = this.buildCard(root, 'BackCardRight', cw * 0.24, cardY - ch * 0.01, cw * 0.94, ch * 0.94, 13, false);
+        const front = this.buildCard(root, 'VictoryCard', 0, cardY, cw, ch, -3, true);
+
+        this.loadSpriteNode(
+            front,
+            'ui/feedback/complete_01_crown/spriteFrame',
+            'VictoryEmoji3D',
+            0,
+            ch * 0.07,
+            cw * 0.72,
+            cw * 0.72,
+            2,
+            false,
+            token
+        );
+
+        // Crisp red "Victory!" mini-ribbon badge
+        const miniW = cw * 0.84;
+        const miniH = ch * 0.175;
+        const mini = new Node('VictoryBadge');
+        mini.layer = Layers.Enum.UI_2D;
+        mini.setPosition(0, -ch * 0.30, 3);
+        mini.addComponent(UITransform).setContentSize(miniW, miniH);
+        const mg = mini.addComponent(Graphics);
+        mg.fillColor = new Color(180, 22, 34, 255);
+        mg.strokeColor = new Color(255, 206, 64, 255);
+        mg.lineWidth = 6;
+        mg.roundRect(-miniW * 0.5, -miniH * 0.5, miniW, miniH, miniH * 0.42);
+        mg.fill();
+        mg.stroke();
+        const vLbl = this.makeLabel(
+            mini,
+            'VictoryText',
+            isFinalOutro ? 'Coming Soon!' : 'Victory!',
+            0,
+            2,
+            miniW * 0.88,
+            miniH * 0.82,
+            isFinalOutro ? Math.round(cw * 0.105) : Math.round(cw * 0.135),
+            Color.WHITE,
+            true
+        );
+        const vComp = vLbl.getComponent(Label)!;
+        vComp.enableOutline = true;
+        vComp.outlineColor = new Color(128, 12, 22, 255);
+        vComp.outlineWidth = 5;
+        front.addChild(mini);
+
         if (isFinalOutro) {
-            this.label(
+            this.makeLabel(
                 root,
+                'MoreLevelsNote',
                 'More levels are on the way!',
                 0,
-                cardY - ch * 0.66,
-                w * 0.85,
-                h * 0.05,
-                Math.round(h * 0.022),
-                new Color(139, 102, 82, 255),
-                false
+                cardY - ch * 0.62,
+                w * 0.86,
+                100,
+                52,
+                new Color(122, 78, 42, 255),
+                true
             );
         }
 
-        // Crisp glossy green Continue / Replay button matching Screenshot 2
-        const btnW = Math.min(w * 0.56, 760);
-        const btnH = Math.min(h * 0.072, 210);
-        const btnText = isFinalOutro ? 'Replay Level 1' : 'Continue';
-        const btn = this.button(root, btnText, 0, -h * 0.305, btnW, btnH, isFinalOutro);
+        // 5. Crisp twinkling 4-point golden sparkles around card stack
+        const sparkleCoords: [number, number, number][] = [
+            [-cw * 0.90, cardY + ch * 0.38, 86],
+            [cw * 0.92, cardY + ch * 0.28, 76],
+            [-cw * 0.94, cardY - ch * 0.34, 68],
+            [cw * 0.90, cardY - ch * 0.40, 82],
+        ];
+        sparkleCoords.forEach(([sx, sy, sz], i) => {
+            const sp = this.loadSpriteNode(root, 'ui/feedback/gold_sparkle/spriteFrame', `Sparkle_${i}`, sx, sy, sz, sz, 5, false, token);
+            const sop = sp.addComponent(UIOpacity);
+            sop.opacity = 0;
+            sp.setScale(0.35, 0.35, 1);
+            tween(sp)
+                .delay(0.35 + i * 0.22)
+                .to(0.55, { scale: new Vec3(1.12, 1.12, 1), angle: 12 }, { easing: 'sineOut' })
+                .to(0.55, { scale: new Vec3(0.35, 0.35, 1), angle: 0 }, { easing: 'sineIn' })
+                .union()
+                .repeatForever()
+                .start();
+            tween(sop)
+                .delay(0.35 + i * 0.22)
+                .to(0.55, { opacity: 255 }, { easing: 'sineOut' })
+                .to(0.55, { opacity: 0 }, { easing: 'sineIn' })
+                .union()
+                .repeatForever()
+                .start();
+        });
 
-        // Smooth entrance animations
+        // 6. Glossy green "Level X" / "Replay Level 1" CTA
+        const btnW = Math.min(w * 0.58, 820);
+        const btnH = btnW * (296 / 864);
+        const btnY = -Math.min(h * 0.325, 1020);
+        const btnText = isFinalOutro ? 'Replay Level 1' : `Level ${this.nextLevel}`;
+        const btn = this.buildCTAButton(root, btnText, 0, btnY, btnW, btnH, isFinalOutro, token);
+
+        // ---------------------------------------------------------------------
+        // Smooth Choreography Entrance (NO thin vertical sliver glitch!)
+        // ---------------------------------------------------------------------
         tween(rootOpacity).to(0.28, { opacity: 255 }, { easing: 'quadOut' }).start();
 
-        front.setScale(0.62, 0.62, 1);
-        tween(front)
-            .to(0.42, { scale: new Vec3(1.06, 1.06, 1), angle: 0 }, { easing: 'backOut' })
-            .to(0.14, { scale: new Vec3(1, 1, 1), angle: -3 }, { easing: 'sineOut' })
+        bannerContainer.setPosition(0, ribbonY + 80, 4);
+        bannerContainer.setScale(0.88, 0.88, 1);
+        tween(bannerOp).delay(0.08).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(bannerContainer)
+            .delay(0.08)
+            .to(0.36, { position: new Vec3(0, ribbonY, 4), scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
             .start();
 
-        btn.setScale(0.84, 0.84, 1);
-        tween(btn)
+        const blOp = backLeft.addComponent(UIOpacity);
+        blOp.opacity = 0;
+        backLeft.setScale(0.76, 0.76, 1);
+        backLeft.angle = -2;
+        tween(blOp).delay(0.16).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(backLeft)
             .delay(0.16)
+            .to(0.38, { scale: new Vec3(1, 1, 1), angle: -14 }, { easing: 'backOut' })
+            .start();
+
+        const brOp = backRight.addComponent(UIOpacity);
+        brOp.opacity = 0;
+        backRight.setScale(0.76, 0.76, 1);
+        backRight.angle = 2;
+        tween(brOp).delay(0.20).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(backRight)
+            .delay(0.20)
+            .to(0.38, { scale: new Vec3(1, 1, 1), angle: 13 }, { easing: 'backOut' })
+            .start();
+
+        // Smooth fade + gentle pop scale (replaces squashed sliver!)
+        const fOp = front.addComponent(UIOpacity);
+        fOp.opacity = 0;
+        front.setScale(0.76, 0.76, 1);
+        front.angle = 0;
+        tween(fOp).delay(0.24).to(0.26, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(front)
+            .delay(0.24)
+            .to(0.30, { scale: new Vec3(1.06, 1.06, 1), angle: -1 }, { easing: 'backOut' })
+            .to(0.16, { scale: new Vec3(1.0, 1.0, 1), angle: -3 }, { easing: 'sineOut' })
+            .call(() => {
+                if (!front.isValid || token !== this.runToken) return;
+                tween(front)
+                    .to(1.6, { position: new Vec3(0, cardY + 12, 2) }, { easing: 'sineInOut' })
+                    .to(1.6, { position: new Vec3(0, cardY - 6, 2) }, { easing: 'sineInOut' })
+                    .union()
+                    .repeatForever()
+                    .start();
+            })
+            .start();
+
+        const btnOp = btn.addComponent(UIOpacity);
+        btnOp.opacity = 0;
+        btn.setScale(0.84, 0.84, 1);
+        tween(btnOp).delay(0.42).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(btn)
+            .delay(0.42)
             .to(0.32, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
             .start();
     }
 
-    private sprite(parent: Node, name: string, x: number, y: number, w: number, h: number): void {
+    private coverSprite(parent: Node, path: string, name: string, targetW: number, targetH: number, z: number, token: number): Node {
         const n = new Node(name);
         n.layer = Layers.Enum.UI_2D;
-        n.setPosition(x, y, 2);
+        n.setPosition(0, 0, z);
+        const ut = n.addComponent(UITransform);
+        ut.setContentSize(targetW, targetH);
+        const sp = n.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        parent.addChild(n);
+
+        resources.load(path, SpriteFrame, (err, sf) => {
+            if (!this.isValid || token !== this.runToken || err || !sf || !sp.isValid) return;
+            sp.spriteFrame = sf;
+            const rect = sf.rect;
+            if (rect.width > 0 && rect.height > 0) {
+                const scale = Math.max(targetW / rect.width, targetH / rect.height);
+                ut.setContentSize(rect.width * scale, rect.height * scale);
+            }
+        });
+        return n;
+    }
+
+    private loadSpriteNode(
+        parent: Node,
+        path: string,
+        name: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        z: number,
+        keepAspect: boolean,
+        token: number
+    ): Node {
+        const n = new Node(name);
+        n.layer = Layers.Enum.UI_2D;
+        n.setPosition(x, y, z);
         const ut = n.addComponent(UITransform);
         ut.setContentSize(w, h);
         const sp = n.addComponent(Sprite);
         sp.sizeMode = Sprite.SizeMode.CUSTOM;
         parent.addChild(n);
 
-        resources.load(`outro/${name}/spriteFrame`, SpriteFrame, (err, frame) => {
-            if (err || !frame) {
-                console.error(`[LevelCompleteUI] Missing assets/resources/outro/${name}.png`, err);
-                return;
-            }
-            if (sp.isValid) {
-                sp.spriteFrame = frame;
-                ut.setContentSize(w, h);
+        resources.load(path, SpriteFrame, (err, sf) => {
+            if (!this.isValid || token !== this.runToken || err || !sf || !sp.isValid) return;
+            sp.spriteFrame = sf;
+            if (keepAspect && sf.rect.width > 0 && sf.rect.height > 0) {
+                const nh = w * (sf.rect.height / sf.rect.width);
+                ut.setContentSize(w, nh);
             }
         });
+        return n;
     }
 
-    private card(parent: Node, name: string, x: number, y: number, w: number, h: number, angle: number, gold: boolean): Node {
+    private buildCard(parent: Node, name: string, x: number, y: number, w: number, h: number, angle: number, gold: boolean): Node {
         const n = new Node(name);
         n.layer = Layers.Enum.UI_2D;
         parent.addChild(n);
@@ -228,138 +469,130 @@ export class LevelCompleteUI extends Component {
         n.angle = angle;
         n.addComponent(UITransform).setContentSize(w, h);
         const g = n.addComponent(Graphics);
-        const r = w * 0.085;
+        const r = w * 0.09;
 
-        // Soft warm drop shadow
-        g.fillColor = new Color(115, 86, 56, 30);
-        g.roundRect(-w / 2 + 4, -h / 2 - 10, w, h, r);
+        g.fillColor = new Color(115, 76, 36, 42);
+        g.roundRect(-w / 2 + 4, -h / 2 - 14, w, h, r);
         g.fill();
 
-        // Outer border frame
-        g.fillColor = gold ? new Color(246, 195, 45, 255) : new Color(235, 224, 206, 255);
+        g.fillColor = gold ? new Color(250, 196, 32, 255) : new Color(235, 222, 198, 255);
         g.roundRect(-w / 2, -h / 2, w, h, r);
         g.fill();
 
         if (gold) {
             g.lineWidth = 6;
-            g.strokeColor = new Color(255, 228, 128, 255);
+            g.strokeColor = new Color(255, 232, 134, 255);
             g.roundRect(-w / 2 + 4, -h / 2 + 4, w - 8, h - 8, r * 0.9);
             g.stroke();
         }
 
-        // Inner cream/white card body
-        const inset = w * 0.045;
-        g.fillColor = gold ? new Color(255, 255, 252, 255) : new Color(255, 250, 240, 255);
+        const inset = w * 0.048;
+        g.fillColor = gold ? new Color(255, 255, 250, 255) : new Color(255, 248, 234, 255);
         g.roundRect(-w / 2 + inset, -h / 2 + inset, w - inset * 2, h - inset * 2, r * 0.78);
         g.fill();
         return n;
     }
 
-    private softGlow(parent: Node, name: string, x: number, y: number, radius: number): void {
-        const n = new Node(name);
-        n.layer = Layers.Enum.UI_2D;
-        n.setPosition(x, y, 0);
-        n.addComponent(UITransform).setContentSize(radius * 2, radius * 2);
-        const g = n.addComponent(Graphics);
-        g.fillColor = new Color(255, 243, 214, 150);
-        g.circle(0, 0, radius);
-        g.fill();
-        g.fillColor = new Color(255, 248, 228, 130);
-        g.circle(0, 0, radius * 0.72);
-        g.fill();
-        parent.addChild(n);
+    private buildCTAButton(
+        parent: Node,
+        text: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        isFinalOutro: boolean,
+        token: number
+    ): Node {
+        const btn = new Node('ContinueButton');
+        btn.layer = Layers.Enum.UI_2D;
+        btn.setPosition(x, y, 6);
+        btn.addComponent(UITransform).setContentSize(w, h);
+        const sp = btn.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        parent.addChild(btn);
+
+        resources.load('ui/home/level_cta_green/spriteFrame', SpriteFrame, (err, sf) => {
+            if (!this.isValid || token !== this.runToken || err || !sf || !sp.isValid) return;
+            sp.spriteFrame = sf;
+        });
+
+        const lblNode = this.makeLabel(
+            btn,
+            'CTALabel',
+            text,
+            0,
+            5,
+            w * 0.82,
+            h * 0.56,
+            Math.round(h * 0.34),
+            Color.WHITE,
+            true
+        );
+        const lbl = lblNode.getComponent(Label)!;
+        lbl.enableOutline = true;
+        lbl.outlineColor = new Color(22, 110, 0, 255);
+        lbl.outlineWidth = 8;
+        lbl.enableShadow = true;
+        lbl.shadowColor = new Color(12, 76, 0, 180);
+        lbl.shadowOffset.set(0, -5);
+        lbl.shadowBlur = 2;
+
+        btn.on(Node.EventType.TOUCH_START, () => {
+            if (this.isTransitioning) return;
+            Tween.stopAllByTarget(btn);
+            tween(btn).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
+        });
+        btn.on(Node.EventType.TOUCH_CANCEL, () => {
+            Tween.stopAllByTarget(btn);
+            tween(btn).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+        });
+        btn.on(Node.EventType.TOUCH_END, () => {
+            if (this.isTransitioning) return;
+            this.isTransitioning = true;
+            SoundManager.playCardLift();
+            Tween.stopAllByTarget(btn);
+            tween(btn)
+                .to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' })
+                .to(0.11, { scale: new Vec3(1.05, 1.05, 1) }, { easing: 'backOut' })
+                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .call(() => this.proceed(isFinalOutro))
+                .start();
+        });
+
+        return btn;
     }
 
-    private button(parent: Node, text: string, x: number, y: number, w: number, h: number, isFinalOutro: boolean): Node {
-        const n = new Node('ContinueButton');
-        n.layer = Layers.Enum.UI_2D;
-        parent.addChild(n);
-        n.setPosition(x, y, 3);
-        n.addComponent(UITransform).setContentSize(w, h);
-        const g = n.addComponent(Graphics);
-        const r = h * 0.28;
+    private proceed(isFinalOutro: boolean): void {
+        // Immediately stop all tweens & hide the Outro (prevents Cocos 3.8 Graphics
+        // from ignoring parent UIOpacity during fade-out and leaving a blank card).
+        this.hide();
 
-        // 3-layer glossy pill shadow + white rim + bright green face
-        g.fillColor = new Color(112, 128, 136, 52);
-        g.roundRect(-w / 2, -h / 2 - 12, w, h, r);
-        g.fill();
+        if (this.puzzleRoot && this.puzzleRoot.isValid) {
+            const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
+            Tween.stopAllByTarget(pOp);
+            pOp.opacity = 0;
+        }
 
-        g.fillColor = new Color(204, 218, 222, 255);
-        g.roundRect(-w / 2, -h / 2 - 5, w, h, r);
-        g.fill();
-
-        g.fillColor = new Color(255, 255, 255, 255);
-        g.roundRect(-w / 2, -h / 2 + 2, w, h, r);
-        g.fill();
-
-        g.fillColor = new Color(0, 200, 92, 255);
-        g.roundRect(-w / 2 + 11, -h / 2 + 12, w - 22, h - 22, r * 0.85);
-        g.fill();
-
-        this.label(n, text, 0, 2, w * 0.88, h * 0.78, Math.round(h * 0.41), new Color(255, 255, 255, 255), true);
-
-        n.on(Node.EventType.TOUCH_END, () => this.onActionPressed(isFinalOutro), this);
-        return n;
-    }
-
-    private onActionPressed(isFinalOutro: boolean): void {
-        if (this.isTransitioning || !this.root) {
+        if (isFinalOutro && this.onReplayAllCallback) {
+            this.onReplayAllCallback();
+        } else if (!isFinalOutro && this.onContinueCallback) {
+            this.onContinueCallback(this.nextLevel);
+        } else if (this.nextLevelScene) {
+            director.loadScene(this.nextLevelScene);
             return;
         }
-        this.isTransitioning = true;
 
-        const btn = this.root.getChildByName('ContinueButton');
-        const go = () => {
-            const op = this.root!.getComponent(UIOpacity)!;
-            tween(op)
-                .to(0.24, { opacity: 0 }, { easing: 'quadIn' })
-                .call(() => {
-                    if (isFinalOutro && this.onReplayAllCallback) {
-                        this.hide();
-                        this.onReplayAllCallback();
-                        return;
-                    }
-                    if (!isFinalOutro && this.onContinueCallback) {
-                        this.hide();
-                        this.onContinueCallback(this.nextLevel);
-                        return;
-                    }
-                    director.loadScene(this.nextLevelScene, (err) => {
-                        if (err) {
-                            this.isTransitioning = false;
-                            op.opacity = 255;
-                            console.error('[LevelCompleteUI] Cannot load scene:', this.nextLevelScene, err);
-                        }
-                    });
-                })
-                .start();
-        };
-
-        if (btn) {
-            tween(btn)
-                .to(0.07, { scale: new Vec3(0.94, 0.94, 1) })
-                .to(0.08, { scale: new Vec3(1, 1, 1) })
-                .call(go)
-                .start();
-        } else {
-            go();
+        // Smoothly fade the newly loaded puzzle screen in
+        if (this.puzzleRoot && this.puzzleRoot.isValid) {
+            const pOp = this.puzzleRoot.getComponent(UIOpacity) ?? this.puzzleRoot.addComponent(UIOpacity);
+            Tween.stopAllByTarget(pOp);
+            tween(pOp).to(0.24, { opacity: 255 }, { easing: 'quadOut' }).start();
         }
     }
 
-    private rect(parent: Node, name: string, x: number, y: number, w: number, h: number, color: Color): void {
-        const n = new Node(name);
-        n.layer = Layers.Enum.UI_2D;
-        parent.addChild(n);
-        n.setPosition(x, y, 0);
-        n.addComponent(UITransform).setContentSize(w, h);
-        const g = n.addComponent(Graphics);
-        g.fillColor = color;
-        g.rect(-w / 2, -h / 2, w, h);
-        g.fill();
-    }
-
-    private label(
+    private makeLabel(
         parent: Node,
+        name: string,
         text: string,
         x: number,
         y: number,
@@ -368,20 +601,22 @@ export class LevelCompleteUI extends Component {
         fontSize: number,
         color: Color,
         bold: boolean
-    ): void {
-        const n = new Node(`Label_${text}`);
+    ): Node {
+        const n = new Node(name);
         n.layer = Layers.Enum.UI_2D;
-        parent.addChild(n);
-        n.setPosition(x, y, 3);
+        n.setPosition(x, y, 2);
         n.addComponent(UITransform).setContentSize(w, h);
-        const l = n.addComponent(Label);
-        l.string = text;
-        l.fontSize = fontSize;
-        l.lineHeight = Math.round(fontSize * 1.15);
-        l.color = color;
-        l.isBold = bold;
-        l.horizontalAlign = Label.HorizontalAlign.CENTER;
-        l.verticalAlign = Label.VerticalAlign.CENTER;
-        l.overflow = Label.Overflow.SHRINK;
+        const lbl = n.addComponent(Label);
+        lbl.string = text;
+        lbl.fontSize = fontSize;
+        lbl.lineHeight = Math.round(fontSize * 1.15);
+        lbl.color = color;
+        lbl.isBold = bold;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.enableWrapText = true;
+        lbl.overflow = Label.Overflow.SHRINK;
+        parent.addChild(n);
+        return n;
     }
 }
