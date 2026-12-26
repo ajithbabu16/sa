@@ -269,6 +269,12 @@ export class BoardManager extends Component {
                         this.restoreSnapshot(parsed.snapshot);
                         if (typeof parsed.ftueStepIndex === 'number' && parsed.ftueStepIndex >= 0) {
                             this.ftueStepIndex = parsed.ftueStepIndex;
+                            if (
+                                this.ftueStepIndex >= FTUE_STEPS.length ||
+                                FTUE_STEPS[this.ftueStepIndex]?.mode === 'complete'
+                            ) {
+                                this.ftueActive = false;
+                            }
                         }
                         restoredFromSave = true;
                     } else if (parsed?.snapshot && levelNum >= 2 && parsed.snapshot.moves <= 0) {
@@ -1140,6 +1146,7 @@ export class BoardManager extends Component {
                             if (cur && (cur.mode === 'tap_draw' || cur.mode === 'wait_reveal')) {
                                 // Skip directly past wait_reveal (Step 7) to Step 8 (Sky -> Slot 2)
                                 this.ftueStepIndex = 7;
+                                this.persistBoardProgress();
                                 this.showCurrentFTUEStep();
                             }
                         }
@@ -1861,6 +1868,7 @@ export class BoardManager extends Component {
     private advanceFTUEStep(): void {
         if (!this.ftueActive) return;
         this.ftueStepIndex++;
+        this.persistBoardProgress();
         if (this.ftueStepIndex >= FTUE_STEPS.length) {
             this.ftueActive = false;
             this.tutorial.hideHand();

@@ -196,10 +196,15 @@ export class TutorialManager extends Component {
 
         if (!this.cachedCardFramesLoaded) {
             this.cachedCardFramesLoaded = true;
-            resources.load('branding/card_face/spriteFrame', SpriteFrame, (err, sf) => {
-                if (!this.isValid || err || !sf) return;
-                this.cachedFaceFrame = sf;
-            });
+            const cachedFace = resources.get('branding/card_face/spriteFrame', SpriteFrame);
+            if (cachedFace) {
+                this.cachedFaceFrame = cachedFace;
+            } else {
+                resources.load('branding/card_face/spriteFrame', SpriteFrame, (err, sf) => {
+                    if (!this.isValid || err || !sf) return;
+                    this.cachedFaceFrame = sf;
+                });
+            }
         }
     }
 
