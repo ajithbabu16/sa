@@ -24,16 +24,24 @@ type SoundName = (typeof SOUND_NAMES)[number];
  */
 export class SoundManager {
     public static enabled = true;
+    public static musicEnabled = true;
 
     private static ctx: AudioContext | null = null;
     private static audioSource: AudioSource | null = null;
+    private static musicSource: AudioSource | null = null;
+    private static musicClip: AudioClip | null = null;
+    private static musicLoadStarted = false;
+    private static musicUnlockedByGesture = false;
     private static clips: Partial<Record<SoundName, AudioClip>> = {};
     private static preloadStarted = false;
 
-    /** Preloads native WAV SFX clips ONLY on native platforms (Android/iOS JSB). */
+    /** Preloads SFX clips (native) AND looping background music (both Web and Native). */
     public static preload(parent?: Node): void {
+        this.ensureMusicSource(parent);
+        this.loadAndStartMusic();
+
         if (!sys.isNative) {
-            // Warm up Web Audio context gracefully on Web/Preview
+            // Keep crisp procedural Web Audio cardstock SFX on Web/Preview
             return;
         }
 
@@ -56,6 +64,98 @@ export class SoundManager {
                 if (err || !clip) return;
                 this.clips[name] = clip;
             });
+        }
+    }
+
+    private static ensureMusicSource(parent?: Node): AudioSource | null {
+        if (this.musicSource && this.musicSource.isValid) {
+            return this.musicSource;
+        }
+        const scene = director.getScene();
+        if (!scene && !parent) return null;
+        const host = new Node('SoundManagerMusicHost');
+        host.layer = Layers.Enum.UI_2D;
+        // Attach to Scene root so director.addPersistRootNode works seamlessly across
+        // LoadingScene -> GameScene with ZERO gap or music restart!
+        if (scene) {
+            scene.addChild(host);
+            try {
+                director.addPersistRootNode(host);
+            } catch {
+                // Ignore if already persisted or unsupported
+            }
+        } else if (parent && parent.isValid) {
+            parent.addChild(host);
+        }
+        const src = host.addComponent(AudioSource);
+        src.playOnAwake = false;
+        src.loop = true;
+        src.volume = 0.42;
+        this.musicSource = src;
+        return src;
+    }
+
+    private static loadAndStartMusic(): void {
+        if (this.musicClip) {
+            this.applyMusicState();
+            return;
+        }
+        if (this.musicLoadStarted) return;
+        this.musicLoadStarted = true;
+
+        resources.load('audio/bg_music', AudioClip, (err, clip) => {
+            if (err || !clip) {
+                this.musicLoadStarted = false;
+                return;
+            }
+            this.musicClip = clip;
+            this.applyMusicState();
+        });
+    }
+
+    /** Turns looping background music ON/OFF independently of SFX sound effects. */
+    public static setMusicEnabled(enabled: boolean): void {
+        this.musicEnabled = enabled;
+        if (enabled) {
+            this.loadAndStartMusic();
+        }
+        this.applyMusicState();
+    }
+
+    /** Ensures browser/WebView autoplay-blocked music begins cleanly on first user tap. */
+    public static unlockAudioOnGesture(): void {
+        if (this.musicUnlockedByGesture) return;
+        this.musicUnlockedByGesture = true;
+        if (this.musicEnabled) {
+            this.applyMusicState();
+        }
+    }
+
+    private static applyMusicState(): void {
+        const src = this.ensureMusicSource();
+        if (!src || !src.isValid) return;
+
+        if (!this.musicEnabled) {
+            try {
+                if (src.playing) src.pause();
+            } catch {
+                // Ignore
+            }
+            return;
+        }
+
+        if (!this.musicClip) return;
+        try {
+            if (src.clip !== this.musicClip) {
+                src.clip = this.musicClip;
+            }
+            src.loop = true;
+            src.volume = 0.42;
+            if (!src.playing) {
+                src.play();
+            }
+        } catch {
+            // Browser may defer playback until first user gesture
         }
     }
 
@@ -209,6 +309,7 @@ export class SoundManager {
     }
 
     public static playCardLift(): void {
+        this.unlockAudioOnGesture();
         if (this.playNativeClip('card_lift', 0.72)) return;
         this.playPaperNoise(0.05, 1100, 1800, 1.4, 0.09);
         this.playTone(320, 460, 0.05, 'sine', 0.05);

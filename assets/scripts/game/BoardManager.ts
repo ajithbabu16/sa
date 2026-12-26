@@ -268,6 +268,174 @@ export class BoardManager extends Component {
         }
     }
 
+    /**
+     * Pre-stacks all tableau cards face-down at the Draw Pile BEFORE Home / Loading fades out,
+     * so no fully laid-out cards ever show behind the fading Solitaire Word Journey logo!
+     */
+    public prepareEnterDealStaged(): void {
+        if (this.ftueActive || this.currentLevelNumber === 1) return;
+        const deckX = this.layout.drawPileX;
+        const deckY = this.layout.drawPileY;
+        let idx = 0;
+        for (let c = 0; c < 4; c++) {
+            const colIds = this.columns.getColumn(c);
+            for (let r = 0; r < colIds.length; r++) {
+                const id = colIds[r];
+                const node = this.cardNodes.get(id);
+                const comp = this.cardComps.get(id);
+                if (!node || !comp || !node.active) continue;
+                Tween.stopAllByTarget(node);
+                node.setPosition(deckX, deckY, idx * 0.01);
+                // Keep hidden inside Draw Pile until playEnterDealAnimation launches each card
+                node.setScale(0, 0, 1);
+                node.angle = 0;
+                idx++;
+            }
+        }
+    }
+
+    /**
+     * Smooth, fine-tuned Puzzle Enter Deal Animation:
+     * - Staggered curved arc flight from the upper-right Draw Pile into all 4 tableau columns.
+     * - Subtle rotation tilt during travel returning smoothly to 0° on landing.
+     * - Exposed top cards flip smoothly face-up upon landing with card-flip SFX.
+     * - Disables input (isBusy = true) until every card settles, keeping stock pile & HUD stationary.
+     */
+    public playEnterDealAnimation(): void {
+        if (this.ftueActive || this.currentLevelNumber === 1) return;
+
+        // Deal row-by-row (r = 0..max) across the 4 columns so all columns fill evenly together!
+        const dealQueue: Array<{ node: Node; comp: Card; targetPos: Vec3; shouldFlip: boolean; tilt: number }> = [];
+        let maxRows = 0;
+        for (let c = 0; c < 4; c++) {
+            maxRows = Math.max(maxRows, this.columns.getColumn(c).length);
+        }
+
+        let sib = 0;
+        for (let r = 0; r < maxRows; r++) {
+            for (let c = 0; c < 4; c++) {
+                const colIds = this.columns.getColumn(c);
+                if (r >= colIds.length) continue;
+                const id = colIds[r];
+                const node = this.cardNodes.get(id);
+                const comp = this.cardComps.get(id);
+                if (!node || !comp || !node.active) continue;
+
+                // Lock final back-to-front sibling order BEFORE animation starts (zero Z-pop!)
+                node.setSiblingIndex(sib++);
+                const isTop = r === colIds.length - 1;
+                const tilt = (c - 1.5) * -3.0;
+                dealQueue.push({
+                    node,
+                    comp,
+                    targetPos: comp.homePos.clone(),
+                    shouldFlip: isTop && comp.data.faceUp,
+                    tilt,
+                });
+            }
+        }
+
+        if (dealQueue.length === 0) return;
+
+        this.isBusy = true;
+        const deckX = this.layout.drawPileX;
+        const deckY = this.layout.drawPileY;
+        const firstCardDelay = 0.06;
+        const stagger = 0.065;
+        const flightDuration = 0.44;
+        const arcHeight = 140;
+
+        // Keep every card hidden at the stock pile origin until its own launch tick (zero pile glitch!)
+        for (let i = 0; i < dealQueue.length; i++) {
+            const item = dealQueue[i];
+            Tween.stopAllByTarget(item.node);
+            item.node.setPosition(deckX, deckY, 0);
+            item.node.setScale(0, 0, 1);
+            item.node.angle = 0;
+            if (item.shouldFlip) {
+                item.comp.data.faceUp = false;
+                item.comp.refreshVisual(undefined, undefined, false);
+            }
+        }
+
+        let completed = 0;
+        let finished = false;
+        const finishDeal = () => {
+            if (finished) return;
+            finished = true;
+            this.isBusy = false;
+            this.refreshAllVisuals();
+        };
+
+        dealQueue.forEach((item, index) => {
+            const { node, comp, targetPos, shouldFlip, tilt } = item;
+            const delay = firstCardDelay + index * stagger;
+            const ctrlX = (deckX + targetPos.x) * 0.5;
+            const ctrlY = Math.max(deckY, targetPos.y) + arcHeight;
+            const anim = { t: 0 };
+
+            tween(anim)
+                .delay(delay)
+                .call(() => {
+                    if (!node.isValid) return;
+                    node.setScale(0.78, 0.78, 1);
+                    if (index % 3 === 0) SoundManager.playCardLift();
+                })
+                .to(flightDuration, { t: 1 }, {
+                    easing: 'cubicOut',
+                    onUpdate: () => {
+                        if (!node.isValid) return;
+                        const u = anim.t;
+                        const inv = 1 - u;
+                        // Single continuous quadratic Bezier curve — ZERO mid-air hitch or pause!
+                        const x = inv * inv * deckX + 2 * inv * u * ctrlX + u * u * targetPos.x;
+                        const y = inv * inv * deckY + 2 * inv * u * ctrlY + u * u * targetPos.y;
+                        node.setPosition(x, y, 0);
+                        const sc = 0.78 + 0.22 * u;
+                        node.setScale(sc, sc, 1);
+                        // Gentle tilt peaking mid-flight and settling smoothly to 0° on landing
+                        node.angle = tilt * Math.sin(u * Math.PI);
+                    },
+                })
+                .call(() => {
+                    if (!node.isValid) {
+                        completed++;
+                        if (completed >= dealQueue.length) finishDeal();
+                        return;
+                    }
+                    node.setPosition(targetPos);
+                    node.angle = 0;
+
+                    if (shouldFlip) {
+                        this.animator.flipReveal(
+                            node,
+                            () => {
+                                comp.data.faceUp = true;
+                                comp.refreshVisual(undefined, undefined, false);
+                                SoundManager.playCardFlip();
+                            },
+                            () => {
+                                node.setScale(1, 1, 1);
+                                node.angle = 0;
+                                node.setPosition(targetPos);
+                                completed++;
+                                if (completed >= dealQueue.length) finishDeal();
+                            }
+                        );
+                    } else {
+                        node.setScale(1, 1, 1);
+                        completed++;
+                        if (completed >= dealQueue.length) finishDeal();
+                    }
+                })
+                .start();
+        });
+
+        // Safety fallback so input is never permanently locked
+        const maxTotal = firstCardDelay + dealQueue.length * stagger + flightDuration + 0.65;
+        this.scheduleOnce(() => finishDeal(), maxTotal);
+    }
+
     public triggerUndo(): void {
         if (this.isBusy) return;
         const snap = this.undoManager.popSnapshot();
@@ -658,19 +826,18 @@ export class BoardManager extends Component {
             15
         );
         badgeNode.addComponent(UITransform).setContentSize(badgeW, badgeH);
-        const bg = badgeNode.addComponent(Graphics);
-        bg.fillColor = Color.WHITE;
-        const bw = badgeW * 0.5;
-        const bh = badgeH * 0.5;
-        const cr = 26; // Rounded top-right & bottom-left corners matching Screenshot 2
-        bg.moveTo(-bw, bh);
-        bg.lineTo(bw - cr, bh);
-        bg.quadraticCurveTo(bw, bh, bw, bh - cr);
-        bg.lineTo(bw, -bh);
-        bg.lineTo(-bw + cr, -bh);
-        bg.quadraticCurveTo(-bw, -bh, -bw, -bh + cr);
-        bg.close();
-        bg.fill();
+        // Pure Sprite tab so Draw Count white background NEVER drops on Android JSB!
+        const badgeSp = badgeNode.addComponent(Sprite);
+        badgeSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        const tabPath = 'ui/hud/draw_count_tab/spriteFrame';
+        const cachedTab = resources.get(tabPath, SpriteFrame);
+        if (cachedTab) {
+            badgeSp.spriteFrame = cachedTab;
+        } else {
+            resources.load(tabPath, SpriteFrame, (err, sf) => {
+                if (!err && sf && badgeSp.isValid) badgeSp.spriteFrame = sf;
+            });
+        }
 
         const cntLblNode = new Node('CountLabel');
         cntLblNode.layer = Layers.Enum.UI_2D;

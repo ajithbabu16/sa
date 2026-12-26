@@ -979,22 +979,23 @@ export class GameUIManager extends Component {
         g.fill();
         root.addChild(iconNode);
 
-        // Live red undo-count badge in top-right corner with dark maroon border (exact match to Screenshot 4!)
+        // Live red undo-count badge in top-right corner (pure Sprite — NEVER disappears on Android JSB!)
         const badge = new Node('UndoBadge');
         badge.layer = Layers.Enum.UI_2D;
         badge.setPosition(size * 0.36, size * 0.40, 8);
-        badge.addComponent(UITransform).setContentSize(76, 76);
-        const bg = badge.addComponent(Graphics);
-        bg.fillColor = new Color(30, 40, 56, 75);
-        bg.circle(0, -4, 34);
-        bg.fill();
-        bg.fillColor = new Color(232, 20, 28, 255);
-        bg.strokeColor = new Color(122, 11, 16, 255);
-        bg.lineWidth = 4;
-        bg.circle(0, 0, 33);
-        bg.fill();
-        bg.stroke();
-        this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 1, 58, 58, 38, '#FFFFFF', true);
+        badge.addComponent(UITransform).setContentSize(82, 82);
+        const badgeSp = badge.addComponent(Sprite);
+        badgeSp.sizeMode = Sprite.SizeMode.CUSTOM;
+        const badgePath = 'ui/hud/undo_red_badge/spriteFrame';
+        const cachedBadge = resources.get(badgePath, SpriteFrame);
+        if (cachedBadge) {
+            badgeSp.spriteFrame = cachedBadge;
+        } else {
+            resources.load(badgePath, SpriteFrame, (err, sf) => {
+                if (!err && sf && badgeSp.isValid) badgeSp.spriteFrame = sf;
+            });
+        }
+        this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 2, 58, 58, 38, '#FFFFFF', true);
         badge.active = false;
         root.addChild(badge);
         this.undoBadgeNode = badge;

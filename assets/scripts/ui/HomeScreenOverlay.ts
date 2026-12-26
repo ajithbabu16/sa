@@ -478,101 +478,24 @@ export class HomeScreenOverlay extends Component {
     }
 
     private buildSettingsButton(x: number, y: number, size: number, onClick: () => void): void {
+        // Pure Sprite gear button so it NEVER vanishes on Android JSB or when Home toggles active/opacity!
         const root = new Node('HomeSettingsButton');
         root.layer = Layers.Enum.UI_2D;
         root.setPosition(x, y, 5);
-        root.addComponent(UITransform).setContentSize(size + 20, size + 24);
+        root.addComponent(UITransform).setContentSize(size + 28, size + 28);
+        const gearSp = root.addComponent(Sprite);
+        gearSp.sizeMode = Sprite.SizeMode.CUSTOM;
         this.node.addChild(root);
 
-        const r = size * 0.5;
-        const innerR = r * 0.80;
-
-        // Expanding white tap ripple ring behind white rim
-        const rippleNode = new Node('HomeSettingsRipple');
-        rippleNode.layer = Layers.Enum.UI_2D;
-        rippleNode.addComponent(UITransform).setContentSize(size + 52, size + 52);
-        rippleNode.addComponent(UIOpacity).opacity = 0;
-        const rg = rippleNode.addComponent(Graphics);
-        rg.strokeColor = new Color(255, 255, 255, 220);
-        rg.lineWidth = 7;
-        rg.circle(0, 0, r + 6);
-        rg.stroke();
-        root.addChild(rippleNode);
-
-        // White outer circle with grey 3D lip
-        const base = new Node('SettingsBase');
-        base.layer = Layers.Enum.UI_2D;
-        base.addComponent(UITransform).setContentSize(size + 20, size + 28);
-        const bg = base.addComponent(Graphics);
-        bg.fillColor = new Color(18, 46, 86, 85);
-        bg.circle(0, -10, r);
-        bg.fill();
-        bg.fillColor = new Color(214, 218, 224, 255);
-        bg.strokeColor = new Color(102, 108, 118, 255);
-        bg.lineWidth = 3;
-        bg.circle(0, -5, r);
-        bg.fill();
-        bg.stroke();
-        bg.fillColor = Color.WHITE;
-        bg.circle(0, 1, r - 1);
-        bg.fill();
-        root.addChild(base);
-
-        // Orange inner face + 6-tooth mechanical gear
-        const face = new Node('SettingsFace');
-        face.layer = Layers.Enum.UI_2D;
-        face.addComponent(UITransform).setContentSize(innerR * 2 + 10, innerR * 2 + 10);
-        const fg = face.addComponent(Graphics);
-        fg.fillColor = new Color(204, 114, 12, 255);
-        fg.circle(0, -3, innerR);
-        fg.fill();
-        fg.fillColor = new Color(245, 157, 18, 255);
-        fg.circle(0, 2, innerR - 2);
-        fg.fill();
-        fg.strokeColor = new Color(110, 61, 8, 255);
-        fg.lineWidth = 4;
-        fg.circle(0, 0, innerR);
-        fg.stroke();
-
-        const drawMechanicalGear = (ox: number, oy: number, fill: Color, expand = 0) => {
-            fg.fillColor = fill;
-            const teeth = 6;
-            const toothW = 20 + expand;
-            const toothL = 33 + expand * 0.5;
-            const coreR = 23 + expand * 0.5;
-
-            for (let i = 0; i < teeth; i++) {
-                const a = (i * Math.PI * 2) / teeth + Math.PI / 2;
-                const cos = Math.cos(a);
-                const sin = Math.sin(a);
-                const tx = -sin;
-                const ty = cos;
-                const hw = toothW * 0.5;
-                const rIn = 14;
-                const rOut = toothL;
-
-                fg.moveTo(ox + cos * rIn - tx * hw, oy + sin * rIn - ty * hw);
-                fg.lineTo(ox + cos * rOut - tx * (hw * 0.86), oy + sin * rOut - ty * (hw * 0.86));
-                fg.lineTo(ox + cos * rOut + tx * (hw * 0.86), oy + sin * rOut + ty * (hw * 0.86));
-                fg.lineTo(ox + cos * rIn + tx * hw, oy + sin * rIn + ty * hw);
-                fg.close();
-                fg.fill();
-            }
-            fg.circle(ox, oy, coreR);
-            fg.fill();
-        };
-
-        drawMechanicalGear(0, -4, new Color(110, 61, 8, 255), 5);
-        drawMechanicalGear(0, 2, new Color(110, 61, 8, 255), 3);
-        drawMechanicalGear(0, 2, Color.WHITE, 0);
-
-        fg.fillColor = new Color(110, 61, 8, 255);
-        fg.circle(0, 2, 11.5);
-        fg.fill();
-        fg.fillColor = new Color(245, 157, 18, 255);
-        fg.circle(0, 1, 8.5);
-        fg.fill();
-        root.addChild(face);
+        const gearPath = 'ui/hud/settings_gear_btn/spriteFrame';
+        const cachedGear = resources.get(gearPath, SpriteFrame);
+        if (cachedGear) {
+            gearSp.spriteFrame = cachedGear;
+        } else {
+            resources.load(gearPath, SpriteFrame, (err, sf) => {
+                if (!err && sf && gearSp.isValid) gearSp.spriteFrame = sf;
+            });
+        }
 
         root.on(Node.EventType.TOUCH_START, () => {
             Tween.stopAllByTarget(root);
@@ -589,15 +512,6 @@ export class HomeScreenOverlay extends Component {
                 .to(0.11, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
                 .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
                 .start();
-
-            const rOp = rippleNode.getComponent(UIOpacity)!;
-            Tween.stopAllByTarget(rippleNode);
-            Tween.stopAllByTarget(rOp);
-            rippleNode.setScale(0.95, 0.95, 1);
-            rOp.opacity = 220;
-            tween(rippleNode).to(0.30, { scale: new Vec3(1.24, 1.24, 1) }, { easing: 'quadOut' }).start();
-            tween(rOp).to(0.30, { opacity: 0 }, { easing: 'quadOut' }).start();
-
             onClick();
         });
     }

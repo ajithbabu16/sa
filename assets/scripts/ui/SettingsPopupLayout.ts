@@ -139,6 +139,7 @@ export class SettingsPopupLayout extends Component {
         this.soundEnabled = SaveManager.getSoundEnabled();
         this.hapticsEnabled = SaveManager.getHapticsEnabled();
         SoundManager.enabled = this.soundEnabled;
+        SoundManager.setMusicEnabled(this.musicEnabled);
 
         this.ensureBuilt();
         this.layoutPopup();
@@ -254,6 +255,7 @@ export class SettingsPopupLayout extends Component {
             attachButtonTapFeedback(btn, () => {
                 this.musicEnabled = !this.musicEnabled;
                 SaveManager.setMusicEnabled(this.musicEnabled);
+                SoundManager.setMusicEnabled(this.musicEnabled);
                 this.refreshToggleVisuals();
                 SoundManager.playCardLift();
                 settingsButtonPress(btn);

@@ -43,8 +43,12 @@ export class GameController extends Component {
 
     private async bootstrap(): Promise<void> {
         try {
-            // Preload native Android AudioSource WAV SFX immediately
+            // Sync saved audio toggles & preload SFX + looping background music (Web + Android)
+            SoundManager.enabled = SaveManager.getSoundEnabled();
+            SoundManager.musicEnabled = SaveManager.getMusicEnabled();
             SoundManager.preload(this.node);
+            // Guarantee WebView/Browser music unlock on very first touch anywhere on screen
+            this.node.on(Node.EventType.TOUCH_START, () => SoundManager.unlockAudioOnGesture(), this);
 
             // Synchronous Frame-0 handoff cover using the cached loading_screen.png so
             // ZERO bare blue camera clear color ever flashes while levels.json initializes!
@@ -131,7 +135,10 @@ export class GameController extends Component {
             coinFlowNode.setSiblingIndex(this.node.children.length - 1);
             settingsNode.setSiblingIndex(this.node.children.length - 1);
 
-            this.uiManager.onRestartClicked = () => this.loadLevel(this.currentLevel);
+            this.uiManager.onRestartClicked = () => {
+                this.loadLevel(this.currentLevel);
+                this.boardManager.playEnterDealAnimation();
+            };
             this.uiManager.onDebugFinishClicked = () => this.boardManager.debugFinishLevel();
             this.uiManager.onSettingsClicked = () => {
                 this.settingsPopup.setHomeMode(false);
@@ -156,7 +163,16 @@ export class GameController extends Component {
             };
 
             this.homeOverlay.onPlayClicked = () => {
-                this.homeOverlay.hide(true);
+                // Stage cards neatly at the Draw Pile BEFORE Home starts fading out so ZERO
+                // fully laid-out cards ever show behind the fading Solitaire Word Journey logo!
+                if (this.currentLevel > 1) {
+                    this.boardManager.prepareEnterDealStaged();
+                }
+                this.homeOverlay.hide(true, () => {
+                    if (this.isValid && this.currentLevel > 1) {
+                        this.boardManager.playEnterDealAnimation();
+                    }
+                });
             };
 
             this.shopOverlay.onCloseClicked = () => {
@@ -229,7 +245,8 @@ export class GameController extends Component {
             const safeStart = Math.min(Math.max(1, savedLevel), this.totalLevels);
             this.loadLevel(safeStart);
 
-            // Keep handoff cover on top, then smoothly dissolve straight into the built level!
+            // Keep handoff cover on top, then smoothly dissolve straight into the ready level
+            // (no card-deal entry animation on cold launch / kill & relaunch — only from Home -> Puzzle!)
             handoffNode.setSiblingIndex(this.node.children.length - 1);
             this.scheduleOnce(() => {
                 if (!handoffNode.isValid) return;

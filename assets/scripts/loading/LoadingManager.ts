@@ -22,6 +22,9 @@ import {
     warn,
 } from 'cc';
 
+import { SaveManager } from '../game/SaveManager';
+import { SoundManager } from '../game/SoundManager';
+
 const { ccclass, property } = _decorator;
 
 /**
@@ -163,9 +166,18 @@ export class LoadingManager extends Component {
     }
 
     protected start(): void {
+        // Start looping background music by default from LoadingScreen onwards
+        // (persists seamlessly across LoadingScene -> GameScene!)
+        SoundManager.enabled = SaveManager.getSoundEnabled();
+        SoundManager.musicEnabled = SaveManager.getMusicEnabled();
+        SoundManager.preload(this.node);
+        this.node.on(Node.EventType.TOUCH_START, () => SoundManager.unlockAudioOnGesture(), this);
+
         this.updateBackgroundScale();
         this.positionLoadingUIAtBottom();
-        if (this.showInGameSplash) {
+        // On native Android/iOS, the OS already shows splash_screen.png — skip the duplicate
+        // in-game splash so it transitions straight and smoothly into the Loading Screen!
+        if (this.showInGameSplash && !sys.isNative) {
             this.splashFinished = false;
             this.loadingBarStarted = false;
             this.showWhiteSplashOverlay();
