@@ -162,6 +162,75 @@ export class GameUIManager extends Component {
         }
     }
 
+    /**
+     * Smoothly animates a floating "+10" / "+5" badge into the top Moves capsule
+     * and ticks the Moves counter cleanly up to finalTotal.
+     */
+    public animateAddedMoves(added: number, finalTotal: number): void {
+        if (added <= 0) {
+            this.setMoves(finalTotal);
+            return;
+        }
+        const parent = this.movesLabel?.node.parent?.parent;
+        if (parent && parent.isValid) {
+            const floatNode = new Node('MovesAddedFloat');
+            floatNode.layer = Layers.Enum.UI_2D;
+            floatNode.setPosition(135, -90, 20);
+            floatNode.addComponent(UITransform).setContentSize(220, 84);
+            const op = floatNode.addComponent(UIOpacity);
+            op.opacity = 255;
+            const lbl = floatNode.addComponent(Label);
+            lbl.string = `+${added}`;
+            lbl.fontSize = 64;
+            lbl.lineHeight = 74;
+            lbl.isBold = true;
+            lbl.color = new Color(140, 255, 130, 255);
+            lbl.enableOutline = true;
+            lbl.outlineColor = new Color(4, 48, 22, 255);
+            lbl.outlineWidth = 5;
+            lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            lbl.verticalAlign = Label.VerticalAlign.CENTER;
+            parent.addChild(floatNode);
+
+            floatNode.setScale(0.6, 0.6, 1);
+            tween(floatNode)
+                .to(0.16, { scale: new Vec3(1.18, 1.18, 1) }, { easing: 'backOut' })
+                .to(0.32, { position: new Vec3(135, -12, 20), scale: new Vec3(0.9, 0.9, 1) }, { easing: 'quadIn' })
+                .call(() => {
+                    if (floatNode.isValid) floatNode.destroy();
+                })
+                .start();
+            tween(op)
+                .delay(0.26)
+                .to(0.22, { opacity: 0 }, { easing: 'sineIn' })
+                .start();
+        }
+
+        const startMoves = Math.max(0, finalTotal - added);
+        const state = { val: startMoves };
+        tween(state)
+            .delay(0.22)
+            .to(0.34, { val: finalTotal }, {
+                easing: 'quadOut',
+                onUpdate: () => {
+                    this.setMoves(Math.round(state.val));
+                },
+            })
+            .call(() => {
+                this.setMoves(finalTotal);
+                const pill = this.movesLabel?.node.parent;
+                if (pill && pill.isValid) {
+                    Tween.stopAllByTarget(pill);
+                    pill.setScale(1, 1, 1);
+                    tween(pill)
+                        .to(0.08, { scale: new Vec3(1.10, 1.10, 1) }, { easing: 'quadOut' })
+                        .to(0.14, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+                        .start();
+                }
+            })
+            .start();
+    }
+
     public setMovesInfinite(infinite: boolean): void {
         if (this.movesInfinityNode && this.movesInfinityNode.isValid) {
             this.movesInfinityNode.active = infinite;
@@ -979,26 +1048,33 @@ export class GameUIManager extends Component {
         g.fill();
         root.addChild(iconNode);
 
-        // Live red undo-count badge in top-right corner (pure Sprite — NEVER disappears on Android JSB!)
+        // Live red undo-count badge in top-right corner (pure Sprite — atomic reveal, ZERO bare text flash!)
         const badge = new Node('UndoBadge');
         badge.layer = Layers.Enum.UI_2D;
         badge.setPosition(size * 0.36, size * 0.40, 8);
         badge.addComponent(UITransform).setContentSize(82, 82);
+        const badgeOp = badge.addComponent(UIOpacity);
+        badgeOp.opacity = 0;
         const badgeSp = badge.addComponent(Sprite);
         badgeSp.sizeMode = Sprite.SizeMode.CUSTOM;
-        const badgePath = 'ui/hud/undo_red_badge/spriteFrame';
-        const cachedBadge = resources.get(badgePath, SpriteFrame);
-        if (cachedBadge) {
-            badgeSp.spriteFrame = cachedBadge;
-        } else {
-            resources.load(badgePath, SpriteFrame, (err, sf) => {
-                if (!err && sf && badgeSp.isValid) badgeSp.spriteFrame = sf;
-            });
-        }
         this.undoBadgeLabel = this.makeLabel(badge, 'UndoCount', '0', 0, 2, 58, 58, 38, '#FFFFFF', true);
         badge.active = false;
         root.addChild(badge);
         this.undoBadgeNode = badge;
+
+        const badgePath = 'ui/hud/undo_red_badge/spriteFrame';
+        const cachedBadge = resources.get(badgePath, SpriteFrame);
+        if (cachedBadge) {
+            badgeSp.spriteFrame = cachedBadge;
+            badgeOp.opacity = 255;
+        } else {
+            resources.load(badgePath, SpriteFrame, (err, sf) => {
+                if (!err && sf && badgeSp.isValid) {
+                    badgeSp.spriteFrame = sf;
+                    if (badgeOp.isValid) badgeOp.opacity = 255;
+                }
+            });
+        }
 
         root.on(Node.EventType.TOUCH_START, () => {
             Tween.stopAllByTarget(root);

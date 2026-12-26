@@ -105,6 +105,8 @@ export class SettingsPopupLayout extends Component {
     public onSoundToggled: ((enabled: boolean) => void) | null = null;
     public onHapticsToggled: ((enabled: boolean) => void) | null = null;
     public onHomeClicked: (() => void) | null = null;
+    public onRestartTransitionStart: (() => void) | null = null;
+    public onRestartClicked: (() => void) | null = null;
 
     private isHomeMode = false;
 
@@ -350,8 +352,14 @@ export class SettingsPopupLayout extends Component {
             restart.addChild(rLabelNode);
 
             attachButtonTapFeedback(restart, () => {
+                if (this.isAnimating) return;
                 SoundManager.playCardLift();
-                settingsButtonPress(restart);
+                settingsButtonPress(restart, () => {
+                    this.onRestartTransitionStart?.();
+                    this.closePopup(() => {
+                        this.onRestartClicked?.();
+                    });
+                });
             });
             this.creamPanel.addChild(restart);
             this.restartButton = restart;

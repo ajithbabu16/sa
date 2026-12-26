@@ -158,6 +158,11 @@ export class LoadingManager extends Component {
         this.dotCount = 1;
 
         this.applyProgressVisuals(0);
+        // Hide loading bar & text until Splash finishes so nothing flashes before/during Splash
+        if (this.showInGameSplash && !sys.isNative && this.loadingUI) {
+            const uiOp = this.loadingUI.getComponent(UIOpacity) || this.loadingUI.addComponent(UIOpacity);
+            uiOp.opacity = 0;
+        }
         this.onResizeBound = () => {
             this.updateBackgroundScale();
             this.positionLoadingUIAtBottom();
@@ -175,8 +180,8 @@ export class LoadingManager extends Component {
 
         this.updateBackgroundScale();
         this.positionLoadingUIAtBottom();
-        // On native Android/iOS, the OS already shows splash_screen.png — skip the duplicate
-        // in-game splash so it transitions straight and smoothly into the Loading Screen!
+        // On Android/iOS native, the OS already renders launch_splash.xml (splash_bg + splash_logo).
+        // Skip the duplicate in-game splash on native so OS Splash -> LoadingScreen has ZERO gap!
         if (this.showInGameSplash && !sys.isNative) {
             this.splashFinished = false;
             this.loadingBarStarted = false;
@@ -228,13 +233,23 @@ export class LoadingManager extends Component {
         const overlayOpacity = overlay.addComponent(UIOpacity);
         overlayOpacity.opacity = 255;
 
-        // Solid neutral-warm fallback color while splash_bg loads (prevents blue flash!)
+        // Deep neutral dark backing while splash_bg loads (never bright blue!)
         const bgFallback = overlay.addComponent(Graphics);
-        bgFallback.fillColor = new Color(36, 28, 56, 255);
+        bgFallback.fillColor = new Color(16, 24, 42, 255);
         bgFallback.rect(-(w + 20) * 0.5, -(h + 20) * 0.5, w + 20, h + 20);
         bgFallback.fill();
 
-        // Full-screen splash background artwork (aspect-preserving cover scaling)
+        // Pre-warm loading_screen.png in background right away so Splash -> Loading NEVER flashes blue!
+        if (this.backgroundSprite && !this.backgroundSprite.spriteFrame) {
+            resources.load('branding/loading_screen/spriteFrame', SpriteFrame, (_e, sf) => {
+                if (sf && this.backgroundSprite && this.backgroundSprite.isValid) {
+                    this.backgroundSprite.spriteFrame = sf;
+                    this.updateBackgroundScale();
+                }
+            });
+        }
+
+        // Full-screen splash background artwork (apply synchronously if cached so Frame 0 is instant!)
         const bgNode = new Node('SplashBackground');
         bgNode.layer = canvas.layer;
         const bgUT = bgNode.addComponent(UITransform);
@@ -243,16 +258,23 @@ export class LoadingManager extends Component {
         bgSprite.sizeMode = Sprite.SizeMode.CUSTOM;
         overlay.addChild(bgNode);
 
-        resources.load('branding/splash_bg/spriteFrame', SpriteFrame, (err, sf) => {
-            if (!err && sf && bgSprite.isValid) {
-                bgSprite.spriteFrame = sf;
-                const rect = sf.rect;
-                if (rect.width > 0 && rect.height > 0) {
-                    const coverScale = Math.max(w / rect.width, h / rect.height);
-                    bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
-                }
+        const applySplashBg = (sf: SpriteFrame) => {
+            if (!bgSprite.isValid) return;
+            bgSprite.spriteFrame = sf;
+            const rect = sf.rect;
+            if (rect.width > 0 && rect.height > 0) {
+                const coverScale = Math.max(w / rect.width, h / rect.height);
+                bgUT.setContentSize(rect.width * coverScale, rect.height * coverScale);
             }
-        });
+        };
+        const cachedSplash = resources.get('branding/splash_bg/spriteFrame', SpriteFrame);
+        if (cachedSplash) {
+            applySplashBg(cachedSplash);
+        } else {
+            resources.load('branding/splash_bg/spriteFrame', SpriteFrame, (err, sf) => {
+                if (!err && sf) applySplashBg(sf);
+            });
+        }
 
         // Centered rounded app icon
         const iconNode = new Node('SplashIcon');

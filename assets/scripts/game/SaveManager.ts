@@ -6,6 +6,7 @@ const STORAGE_KEY_MUSIC = 'solitaire_associations_music_enabled';
 const STORAGE_KEY_SOUND = 'solitaire_associations_sound_enabled';
 const STORAGE_KEY_HAPTICS = 'solitaire_associations_haptics_enabled';
 const STORAGE_KEY_COINS = 'solitaire_associations_coins';
+const STORAGE_KEY_BOARD_STATE = 'solitaire_associations_board_state';
 
 /**
  * Persists player level progression safely across sessions on Android, Web, and Preview.
@@ -105,6 +106,39 @@ export class SaveManager {
         const safe = Math.max(0, Math.floor(value));
         try {
             sys.localStorage.setItem(STORAGE_KEY_COINS, String(safe));
+        } catch {
+            // Ignore storage quota errors in restricted webviews.
+        }
+    }
+
+    /** Saves exact in-progress puzzle board JSON so kill & relaunch resumes without losing progress. */
+    public static saveBoardState(levelNumber: number, payloadJson: string): void {
+        try {
+            const wrapper = JSON.stringify({ level: levelNumber, data: payloadJson });
+            sys.localStorage.setItem(STORAGE_KEY_BOARD_STATE, wrapper);
+        } catch {
+            // Ignore storage quota errors in restricted webviews.
+        }
+    }
+
+    /** Loads saved in-progress board JSON only if it matches the requested level number. */
+    public static loadBoardState(expectedLevel: number): string | null {
+        try {
+            const raw = sys.localStorage.getItem(STORAGE_KEY_BOARD_STATE);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw) as { level?: number; data?: string };
+            if (!parsed || parsed.level !== expectedLevel || typeof parsed.data !== 'string') {
+                return null;
+            }
+            return parsed.data;
+        } catch {
+            return null;
+        }
+    }
+
+    public static clearBoardState(): void {
+        try {
+            sys.localStorage.removeItem(STORAGE_KEY_BOARD_STATE);
         } catch {
             // Ignore storage quota errors in restricted webviews.
         }

@@ -10,6 +10,7 @@ import { SettingsPopupLayout } from '../ui/SettingsPopupLayout';
 import { HomeScreenOverlay } from '../ui/HomeScreenOverlay';
 import { ShopScreenOverlay } from '../ui/ShopScreenOverlay';
 import { ShopCoinRewardFlow } from '../ui/ShopCoinRewardFlow';
+import { KppPopupLayout } from '../ui/KppPopupLayout';
 
 const { ccclass, property } = _decorator;
 
@@ -32,9 +33,11 @@ export class GameController extends Component {
     private homeOverlay!: HomeScreenOverlay;
     private shopOverlay!: ShopScreenOverlay;
     private shopCoinFlow!: ShopCoinRewardFlow;
+    private kppPopup!: KppPopupLayout;
     private builder = new Level1Builder();
     private currentLevel = 1;
     private totalLevels = 30;
+    private pendingFreshDealAnim = false;
 
     protected start(): void {
         this.node.layer = Layers.Enum.UI_2D;
@@ -102,6 +105,14 @@ export class GameController extends Component {
             this.homeOverlay = homeNode.addComponent(HomeScreenOverlay);
             this.homeOverlay.build();
 
+            // Dedicated KPP (Out of Moves) popup
+            const kppNode = new Node('KppPopup');
+            kppNode.layer = Layers.Enum.UI_2D;
+            kppNode.active = false;
+            this.node.addChild(kppNode);
+            this.kppPopup = kppNode.addComponent(KppPopupLayout);
+            this.kppPopup.build();
+
             // Dedicated SettingsPopup node on Canvas (preloaded hidden until gear icon is tapped)
             const settingsNode = new Node('SettingsPopup');
             settingsNode.layer = Layers.Enum.UI_2D;
@@ -125,18 +136,42 @@ export class GameController extends Component {
             this.node.addChild(coinFlowNode);
             this.shopCoinFlow = coinFlowNode.addComponent(ShopCoinRewardFlow);
 
+            // Ensure critical HUD sprites (CoinHUD, UndoBadge, DrawCountBadge) are decoded BEFORE
+            // revealing the puzzle board so zero icons or badges ever pop in late!
+            const criticalHudPaths = [
+                'ui/hud/CCoin/spriteFrame',
+                'ui/hud/coin_capsule/spriteFrame',
+                'ui/hud/coin_plus/spriteFrame',
+                'ui/hud/undo_red_badge/spriteFrame',
+                'ui/hud/draw_count_tab/spriteFrame',
+                'ui/hud/settings_gear_btn/spriteFrame',
+            ];
+            await Promise.all(
+                criticalHudPaths.map(
+                    (p) =>
+                        new Promise<void>((resolve) => {
+                            if (resources.get(p, SpriteFrame)) {
+                                resolve();
+                                return;
+                            }
+                            resources.load(p, SpriteFrame, () => resolve());
+                        })
+                )
+            );
+
             const data = await this.builder.init(puzzleRoot, this.uiManager, this.boardManager, this.tutorial);
             this.totalLevels = data.levels.length;
             this.victoryUI.totalLevels = this.totalLevels;
 
             victoryNode.setSiblingIndex(this.node.children.length - 1);
             homeNode.setSiblingIndex(this.node.children.length - 1);
+            kppNode.setSiblingIndex(this.node.children.length - 1);
             shopNode.setSiblingIndex(this.node.children.length - 1);
             coinFlowNode.setSiblingIndex(this.node.children.length - 1);
             settingsNode.setSiblingIndex(this.node.children.length - 1);
 
             this.uiManager.onRestartClicked = () => {
-                this.loadLevel(this.currentLevel);
+                this.loadLevel(this.currentLevel, true);
                 this.boardManager.playEnterDealAnimation();
             };
             this.uiManager.onDebugFinishClicked = () => this.boardManager.debugFinishLevel();
@@ -149,9 +184,19 @@ export class GameController extends Component {
             };
 
             this.settingsPopup.onHomeClicked = () => {
+                // Leaving mid-level via Home icon preserves partial progress — do not replay card deal on resume
+                this.pendingFreshDealAnim = false;
                 this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
                 this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
                 this.homeOverlay.show(this.currentLevel, true);
+            };
+            this.settingsPopup.onRestartTransitionStart = () => {
+                this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
+                this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.homeOverlay.show(this.currentLevel, true);
+            };
+            this.settingsPopup.onRestartClicked = () => {
+                this.loadLevel(this.currentLevel, true);
             };
 
             this.homeOverlay.onSettingsClicked = () => {
@@ -163,13 +208,15 @@ export class GameController extends Component {
             };
 
             this.homeOverlay.onPlayClicked = () => {
-                // Stage cards neatly at the Draw Pile BEFORE Home starts fading out so ZERO
-                // fully laid-out cards ever show behind the fading Solitaire Word Journey logo!
-                if (this.currentLevel > 1) {
+                // Play card deal animation ONLY on first-ever enter of a fresh level or after Restart
+                // (never when resuming partial progress after clicking the Home icon!).
+                const shouldDealAnim = this.pendingFreshDealAnim && this.currentLevel > 1;
+                this.pendingFreshDealAnim = false;
+                if (shouldDealAnim) {
                     this.boardManager.prepareEnterDealStaged();
                 }
                 this.homeOverlay.hide(true, () => {
-                    if (this.isValid && this.currentLevel > 1) {
+                    if (this.isValid && shouldDealAnim) {
                         this.boardManager.playEnterDealAnimation();
                     }
                 });
@@ -178,6 +225,35 @@ export class GameController extends Component {
             this.shopOverlay.onCloseClicked = () => {
                 this.uiManager.setCoins(SaveManager.getCoins());
                 this.homeOverlay.syncCoins();
+                this.kppPopup.syncCoins();
+            };
+
+            this.kppPopup.onOpenShopRequested = () => {
+                this.shopOverlay.open(true);
+            };
+            this.kppPopup.onGrantMoves = (addedMoves) => {
+                this.uiManager.setCoins(SaveManager.getCoins());
+                this.homeOverlay.syncCoins();
+                this.boardManager.addMoves(addedMoves);
+            };
+            this.kppPopup.onRestartTransitionStart = () => {
+                // Cross-fade Home screen in smoothly underneath the fading-out KPP popup
+                // so the puzzle board never flashes or snaps!
+                this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
+                this.kppPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.homeOverlay.show(this.currentLevel, true);
+            };
+            this.kppPopup.onRestartRequested = () => {
+                // Reset current level silently now that Home screen is fully opaque!
+                this.loadLevel(this.currentLevel, true);
+            };
+
+            this.boardManager.onOutOfMoves = () => {
+                this.kppPopup.node.setSiblingIndex(this.node.children.length - 1);
+                this.shopOverlay.node.setSiblingIndex(this.node.children.length - 1);
+                this.shopCoinFlow.node.setSiblingIndex(this.node.children.length - 1);
+                this.kppPopup.show();
             };
 
             this.shopOverlay.onPurchaseRequested = (_skuId, coinAmount, originWorldPos) => {
@@ -202,6 +278,7 @@ export class GameController extends Component {
                         this.uiManager.setCoins(newTotal);
                         this.homeOverlay.syncCoins(newTotal);
                         this.shopOverlay.syncCoins();
+                        this.kppPopup.syncCoins(newTotal);
                     }
                 );
             };
@@ -209,6 +286,7 @@ export class GameController extends Component {
             this.boardManager.onLevelWon = (completedLvl) => this.handleLevelWon(completedLvl);
 
             this.victoryUI.onContinueCallback = (nextLvl) => {
+                SaveManager.clearBoardState();
                 SaveManager.setCurrentLevel(nextLvl);
 
                 // Grant +5 coins immediately in storage (safe even if app closes mid-animation)
@@ -223,8 +301,8 @@ export class GameController extends Component {
                 this.homeOverlay.show(nextLvl, false);
                 this.homeOverlay.syncCoins(prevCoins);
 
-                // Now prepare the next level silently behind the opaque Home screen
-                this.loadLevel(nextLvl);
+                // Now prepare the next level silently behind the opaque Home screen (fresh!)
+                this.loadLevel(nextLvl, true);
 
                 this.scheduleOnce(() => {
                     if (!this.isValid || !this.homeOverlay.node.active) return;
@@ -235,8 +313,9 @@ export class GameController extends Component {
                 }, 0.16);
             };
             this.victoryUI.onReplayAllCallback = () => {
+                SaveManager.clearBoardState();
                 SaveManager.resetProgress();
-                this.loadLevel(1);
+                this.loadLevel(1, true);
             };
 
             const savedLevel = this.startLevelOverride > 0
@@ -262,18 +341,20 @@ export class GameController extends Component {
         }
     }
 
-    private loadLevel(levelNumber: number): void {
+    private loadLevel(levelNumber: number, forceFresh = false): void {
         const levelData = this.builder.getLevelData(levelNumber);
         if (!levelData) {
             this.uiManager.showToast(`Level ${levelNumber} not found`);
             return;
         }
         this.currentLevel = levelNumber;
+        this.pendingFreshDealAnim = forceFresh && levelNumber > 1;
         this.victoryUI.hide();
-        this.boardManager.startLevel(levelData);
+        this.boardManager.startLevel(levelData, forceFresh);
     }
 
     private handleLevelWon(completedLevel: number): void {
+        SaveManager.clearBoardState();
         if (completedLevel < this.totalLevels) {
             SaveManager.setCurrentLevel(completedLevel + 1);
         }

@@ -32,6 +32,8 @@ export interface LevelJson {
     levelId?: number;
     /** Legacy v1 schema support */
     level?: number;
+    /** Initial move budget for this level (counted down from Level 2 onwards) */
+    moves?: number;
     categories: LevelCategoryJson[];
     cards?: LevelCardJson[];
     board?: LevelBoardJson;

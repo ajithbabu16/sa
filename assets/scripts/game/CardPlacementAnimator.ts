@@ -15,8 +15,20 @@ const { ccclass } = _decorator;
  */
 @ccclass('CardPlacementAnimator')
 export class CardPlacementAnimator extends Component {
-    public lift(card: Node): void {
+    private activeStateTweens = new WeakMap<Node, Tween<{ t: number }>>();
+
+    /** Stops both direct node tweens AND any active state-driven flip/deal tween on this card. */
+    public stopCardTweens(card: Node): void {
         Tween.stopAllByTarget(card);
+        const st = this.activeStateTweens.get(card);
+        if (st) {
+            st.stop();
+            this.activeStateTweens.delete(card);
+        }
+    }
+
+    public lift(card: Node): void {
+        this.stopCardTweens(card);
         card.setScale(1.06, 1.06, 1);
         if (card.parent) {
             card.setSiblingIndex(card.parent.children.length - 1);
@@ -28,7 +40,7 @@ export class CardPlacementAnimator extends Component {
     }
 
     public returnTo(card: Node, x: number, y: number, done?: () => void): void {
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         tween(card)
             .to(
                 0.22,
@@ -40,7 +52,7 @@ export class CardPlacementAnimator extends Component {
     }
 
     public place(card: Node, x: number, y: number, done?: () => void): void {
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         tween(card)
             .to(0.18, { position: new Vec3(x, y + 24, card.position.z) }, { easing: 'sineOut' })
             .to(
@@ -54,7 +66,7 @@ export class CardPlacementAnimator extends Component {
     }
 
     public invalid(card: Node, originX: number, originY: number, done?: () => void): void {
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         tween(card)
             .to(0.07, { position: new Vec3(originX + 14, originY, card.position.z) })
             .to(0.07, { position: new Vec3(originX - 12, originY, card.position.z) })
@@ -78,7 +90,7 @@ export class CardPlacementAnimator extends Component {
     }
 
     public drawPop(card: Node, targetX: number, targetY: number, done?: () => void): void {
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         card.setScale(0.75, 0.75, 1);
         tween(card)
             .to(
@@ -91,11 +103,9 @@ export class CardPlacementAnimator extends Component {
     }
 
     /**
-     * Exact StockDealAnimation spec:
-     * - Movement (0.24s, cubicOut) and horizontal flip (0.11s sineIn -> swap -> 0.11s sineOut)
-     *   run SIMULTANEOUSLY while the stock pile stays stationary underneath!
-     * - Finishing settle: 1.025 (0.06s sineOut) -> 1.0 (0.08s sineInOut)
-     * - Fires done() AFTER settle completes (so stock count updates & drag unlocks after reveal).
+     * Unified single-tween StockDealAnimation (works reliably on Android JSB & Web):
+     * - Smoothly moves stock -> waste AND flips 3D cosine scaleX in ONE onUpdate callback
+     *   (avoids Cocos 3.8 JSB dual-tween conflict on the same node!).
      */
     public drawFlipToWaste(
         card: Node,
@@ -106,65 +116,94 @@ export class CardPlacementAnimator extends Component {
         onMidFlip: () => void,
         done?: () => void
     ): void {
-        const dealDuration = 0.24;
-        const flipHalf = 0.11;
+        const dealDuration = 0.30;
 
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         card.setPosition(startX, startY, 8);
         card.setScale(1, 1, 1);
 
-        // Track both parallel animations cleanly
-        let moveDone = false;
-        let flipDone = false;
-        const checkSettle = () => {
-            if (!moveDone || !flipDone) return;
-            tween(card)
-                .to(0.06, { scale: new Vec3(1.025, 1.025, 1) }, { easing: 'sineOut' })
-                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
-                .call(() => done?.())
-                .start();
-        };
+        let flipped = false;
+        const state = { t: 0 };
+        const tw = tween(state)
+            .to(dealDuration, { t: 1 }, {
+                easing: 'cubicOut',
+                onUpdate: () => {
+                    if (!card.isValid) return;
+                    const u = state.t;
+                    const x = startX + (targetX - startX) * u;
+                    const y = startY + (targetY - startY) * u + Math.sin(u * Math.PI) * 28;
+                    card.setPosition(x, y, 8);
 
-        // 1. Move stock -> draw position simultaneously (0.24s, cubicOut)
-        tween(card)
-            .to(dealDuration, { position: new Vec3(targetX, targetY, 8) }, { easing: 'cubicOut' })
-            .call(() => {
-                moveDone = true;
-                checkSettle();
+                    if (!flipped && u >= 0.5) {
+                        flipped = true;
+                        onMidFlip();
+                    }
+                    const sx = Math.max(0.04, Math.abs(Math.cos(u * Math.PI)));
+                    const sy = 1 + Math.sin(u * Math.PI) * 0.06;
+                    card.setScale(sx, sy, 1);
+                },
             })
-            .start();
-
-        // 2. Flip horizontally simultaneously (0.11s sineIn -> swap -> 0.11s sineOut)
-        tween(card)
-            .to(flipHalf, { scale: new Vec3(0.035, 1, 1) }, { easing: 'sineIn' })
-            .call(() => onMidFlip())
-            .to(flipHalf, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
             .call(() => {
-                flipDone = true;
-                checkSettle();
-            })
-            .start();
+                this.activeStateTweens.delete(card);
+                if (!card.isValid) {
+                    done?.();
+                    return;
+                }
+                card.setPosition(targetX, targetY, 8);
+                card.setScale(1, 1, 1);
+                tween(card)
+                    .to(0.06, { scale: new Vec3(1.03, 1.03, 1) }, { easing: 'sineOut' })
+                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
+                    .call(() => done?.())
+                    .start();
+            });
+        this.activeStateTweens.set(card, tw);
+        tw.start();
     }
 
     /** Smoothly glides an existing waste card from its old X to its new right strip slot. */
     public slideWasteCard(card: Node, targetX: number, targetY: number): void {
-        Tween.stopAllByTarget(card);
+        this.stopCardTweens(card);
         tween(card)
             .to(0.28, { position: new Vec3(targetX, targetY, 0), scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' })
             .start();
     }
 
+    /** Unified smooth 3D cosine flip (0.28s) so card flips are clearly visible on Android & Web. */
     public flipReveal(card: Node, onMidFlip: () => void, done?: () => void): void {
-        const half = 0.24 * 0.5;
-        Tween.stopAllByTarget(card);
-        tween(card)
-            .to(half, { scale: new Vec3(0.035, 1, 1) }, { easing: 'sineIn' })
-            .call(() => onMidFlip())
-            .to(half, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
-            .to(0.07, { scale: new Vec3(1.035, 1.015, 1) }, { easing: 'sineOut' })
-            .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
-            .call(() => done?.())
-            .start();
+        this.stopCardTweens(card);
+        let flipped = false;
+        const state = { t: 0 };
+        const tw = tween(state)
+            .to(0.28, { t: 1 }, {
+                easing: 'sineInOut',
+                onUpdate: () => {
+                    if (!card.isValid) return;
+                    const u = state.t;
+                    if (!flipped && u >= 0.5) {
+                        flipped = true;
+                        onMidFlip();
+                    }
+                    const sx = Math.max(0.04, Math.abs(Math.cos(u * Math.PI)));
+                    const sy = 1 + Math.sin(u * Math.PI) * 0.05;
+                    card.setScale(sx, sy, 1);
+                },
+            })
+            .call(() => {
+                this.activeStateTweens.delete(card);
+                if (!card.isValid) {
+                    done?.();
+                    return;
+                }
+                card.setScale(1, 1, 1);
+                tween(card)
+                    .to(0.07, { scale: new Vec3(1.035, 1.015, 1) }, { easing: 'sineOut' })
+                    .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' })
+                    .call(() => done?.())
+                    .start();
+            });
+        this.activeStateTweens.set(card, tw);
+        tw.start();
     }
 
     /**

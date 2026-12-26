@@ -1,4 +1,4 @@
-import { _decorator, Color, Component, Graphics, Label, Layers, Node, resources, Sprite, SpriteFrame, Tween, tween, UITransform, Vec3 } from 'cc';
+import { _decorator, Color, Component, Graphics, Label, Layers, Node, resources, Sprite, SpriteFrame, Tween, tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { AssociationEngine } from './AssociationEngine';
 import { Card } from './Card';
 import { CardPlacementAnimator } from './CardPlacementAnimator';
@@ -13,6 +13,7 @@ import { HintManager } from './HintManager';
 import { LevelLoader } from './LevelLoader';
 import { buildLevel1FTUEDeal, FTUE_STEPS, FTUEStepDef } from './Level1FTUE';
 import { MoveValidator } from './MoveValidator';
+import { SaveManager } from './SaveManager';
 import { SoundManager } from './SoundManager';
 import { TutorialManager } from './TutorialManager';
 import { UndoManager } from './UndoManager';
@@ -28,6 +29,7 @@ const { ccclass } = _decorator;
 @ccclass('BoardManager')
 export class BoardManager extends Component {
     public onLevelWon: ((levelNumber: number) => void) | null = null;
+    public onOutOfMoves: (() => void) | null = null;
 
     private deck = new DeckManager();
     private association = new AssociationEngine();
@@ -61,6 +63,7 @@ export class BoardManager extends Component {
     private currentLevelNumber = 1;
     private moves = 0;
     private isBusy = false;
+    private canPersistBoard = false;
     private wasteDragShifted = false;
     private hintedCardIds: string[] = [];
 
@@ -140,14 +143,21 @@ export class BoardManager extends Component {
         this.feedbackAnimator.initialize(this.overlayLayer);
     }
 
-    public startLevel(level: LevelJson): void {
+    public startLevel(level: LevelJson, forceFresh = false): void {
         const levelNum = LevelLoader.getLevelNumber(level);
         this.currentLevelNumber = levelNum;
-        this.moves = 0;
+        this.moves = (typeof level.moves === 'number' && level.moves > 0)
+            ? Math.floor(level.moves)
+            : 50;
         this.isBusy = false;
+        this.canPersistBoard = false;
         this.clearHints();
         this.undoManager.clear();
         this.feedbackAnimator?.resetForNewLevel();
+
+        if (forceFresh) {
+            SaveManager.clearBoardState();
+        }
 
         // Clear existing card nodes (preserve drawCountBadgeNode inside cardLayer!)
         const badgeRef = this.drawCountBadgeNode;
@@ -236,6 +246,41 @@ export class BoardManager extends Component {
             this.drawPile.reset(drawIds, []);
         }
 
+        // Restore partial in-progress board state if player killed & relaunched mid-level!
+        let restoredFromSave = false;
+        if (!forceFresh) {
+            const rawSaved = SaveManager.loadBoardState(levelNum);
+            if (rawSaved) {
+                try {
+                    const parsed = JSON.parse(rawSaved) as {
+                        snapshot?: GameSnapshot;
+                        ftueStepIndex?: number;
+                    };
+                    if (
+                        parsed?.snapshot &&
+                        Array.isArray(parsed.snapshot.columns) &&
+                        parsed.snapshot.columns.length === 4 &&
+                        Array.isArray(parsed.snapshot.categorySlots) &&
+                        Array.isArray(parsed.snapshot.drawPile) &&
+                        Array.isArray(parsed.snapshot.wastePile) &&
+                        parsed.snapshot.faceUpMap &&
+                        (levelNum === 1 || parsed.snapshot.moves > 0)
+                    ) {
+                        this.restoreSnapshot(parsed.snapshot);
+                        if (typeof parsed.ftueStepIndex === 'number' && parsed.ftueStepIndex >= 0) {
+                            this.ftueStepIndex = parsed.ftueStepIndex;
+                        }
+                        restoredFromSave = true;
+                    } else if (parsed?.snapshot && levelNum >= 2 && parsed.snapshot.moves <= 0) {
+                        // Saved at Out-of-Moves (KPP): clear so level resets cleanly on relaunch
+                        SaveManager.clearBoardState();
+                    }
+                } catch {
+                    SaveManager.clearBoardState();
+                }
+            }
+        }
+
         // Create card visual nodes
         for (const cardData of allCards) {
             const n = new Node(`Card_${cardData.id}`);
@@ -250,6 +295,11 @@ export class BoardManager extends Component {
 
         this.refreshAllVisuals();
         this.updateHUD();
+        // Enable auto-save AFTER initial load/restore completes
+        this.canPersistBoard = true;
+        if (!restoredFromSave) {
+            this.persistBoardProgress();
+        }
 
         if (levelNum === 1) {
             this.uiManager.setMovesInfinite(true);
@@ -266,6 +316,29 @@ export class BoardManager extends Component {
             this.uiManager.setBottomControlsVisible(true);
             this.tutorial.hide();
         }
+    }
+
+    public addMoves(extra: number): void {
+        if (extra <= 0) return;
+        this.moves = Math.max(0, this.moves + Math.floor(extra));
+        this.isBusy = false;
+        this.uiManager.animateAddedMoves(Math.floor(extra), this.moves);
+        this.persistBoardProgress();
+    }
+
+    private isLevelComplete(): boolean {
+        const total = this.association.getTotalCategoryCount();
+        return total > 0 && this.categories.getCompletedCount() >= total;
+    }
+
+    private checkOutOfMoves(): void {
+        if (this.currentLevelNumber < 2) return;
+        if (this.moves > 0) return;
+        if (this.isLevelComplete()) return;
+        // Clear saved board state while KPP is shown so kill & relaunch resets this level cleanly;
+        // if player buys +10 or watches ad for +5, addMoves() re-saves the resumed progress.
+        SaveManager.clearBoardState();
+        this.onOutOfMoves?.();
     }
 
     /**
@@ -472,6 +545,7 @@ export class BoardManager extends Component {
             this.categories.getCompletedCount(),
             this.association.getTotalCategoryCount()
         );
+        this.persistBoardProgress();
         if (isDrawUndo && this.drawCountLabel) {
             this.drawCountLabel.string = String(prevDrawCount);
         }
@@ -497,7 +571,7 @@ export class BoardManager extends Component {
         };
 
         const flipAnims: Array<{ node: Node; comp: Card; prevPos: Vec3; targetPos: Vec3 }> = [];
-        const moveAnims: Array<{ node: Node; comp: Card; prevPos: Vec3; targetPos: Vec3 }> = [];
+        const moveAnims: Array<{ node: Node; comp: Card; prevPos: Vec3; targetPos: Vec3; targetSib: number }> = [];
 
         this.cardNodes.forEach((node, id) => {
             const comp = this.cardComps.get(id);
@@ -517,7 +591,7 @@ export class BoardManager extends Component {
             if (faceChanged && prevFace === true && comp.data.faceUp === false) {
                 flipAnims.push({ node, comp, prevPos, targetPos });
             } else {
-                moveAnims.push({ node, comp, prevPos, targetPos });
+                moveAnims.push({ node, comp, prevPos, targetPos, targetSib: node.getSiblingIndex() });
             }
         });
 
@@ -525,7 +599,7 @@ export class BoardManager extends Component {
         for (const item of flipAnims) {
             const { node, comp, prevPos, targetPos } = item;
             pendingAnims++;
-            Tween.stopAllByTarget(node);
+            this.animator.stopCardTweens(node);
             node.setScale(1, 1, 1);
             node.angle = 0;
             node.setPosition(prevPos);
@@ -538,7 +612,7 @@ export class BoardManager extends Component {
                     const underNode = this.cardNodes.get(underId);
                     const underComp = this.cardComps.get(underId);
                     if (underNode && underComp) {
-                        Tween.stopAllByTarget(underNode);
+                        this.animator.stopCardTweens(underNode);
                         underNode.active = true;
                         underNode.setScale(1, 1, 1);
                         underNode.angle = 0;
@@ -594,10 +668,12 @@ export class BoardManager extends Component {
         }
 
         // Start returning/moving cards LAST and raised strictly on top (never clipped by flipping card!)
+        // Sort by targetSib ascending so waste fan (depth 2 -> 1 -> 0) and tableau stacks preserve exact Z-order!
+        moveAnims.sort((a, b) => a.targetSib - b.targetSib);
         for (const item of moveAnims) {
             const { node, prevPos, targetPos } = item;
             pendingAnims++;
-            Tween.stopAllByTarget(node);
+            this.animator.stopCardTweens(node);
             node.setScale(1, 1, 1);
             node.angle = 0;
             node.setPosition(prevPos);
@@ -826,16 +902,22 @@ export class BoardManager extends Component {
             15
         );
         badgeNode.addComponent(UITransform).setContentSize(badgeW, badgeH);
-        // Pure Sprite tab so Draw Count white background NEVER drops on Android JSB!
+        // Pure Sprite tab with atomic UIOpacity reveal so "18" NEVER flashes without its white tab!
+        const badgeOp = badgeNode.addComponent(UIOpacity);
+        badgeOp.opacity = 0;
         const badgeSp = badgeNode.addComponent(Sprite);
         badgeSp.sizeMode = Sprite.SizeMode.CUSTOM;
         const tabPath = 'ui/hud/draw_count_tab/spriteFrame';
         const cachedTab = resources.get(tabPath, SpriteFrame);
         if (cachedTab) {
             badgeSp.spriteFrame = cachedTab;
+            badgeOp.opacity = 255;
         } else {
             resources.load(tabPath, SpriteFrame, (err, sf) => {
-                if (!err && sf && badgeSp.isValid) badgeSp.spriteFrame = sf;
+                if (!err && sf && badgeSp.isValid) {
+                    badgeSp.spriteFrame = sf;
+                    if (badgeOp.isValid) badgeOp.opacity = 255;
+                }
             });
         }
 
@@ -969,7 +1051,7 @@ export class BoardManager extends Component {
             return;
         }
         this.undoManager.pushSnapshot(before);
-        this.moves++;
+        this.moves = Math.max(0, this.moves - 1);
 
         if (res.action === 'draw' && res.cardId) {
             SoundManager.playCardDraw();
@@ -986,12 +1068,17 @@ export class BoardManager extends Component {
 
             this.refreshAllVisuals();
 
-            // Hold old stock count until the deal animation completes (StockDealAnimation rule #4)
+            // Hold old stock count until the deal animation completes,
+            // EXCEPT when drawing the very last card (prevDrawCount === 1):
+            // hide both the "1" badge and Restore Stock during flight, then reveal Restore Stock on land!
             if (this.drawCountLabel) {
                 this.drawCountLabel.string = String(prevDrawCount);
             }
             if (this.drawCountBadgeNode) {
-                this.drawCountBadgeNode.active = prevDrawCount > 0;
+                this.drawCountBadgeNode.active = prevDrawCount > 1;
+            }
+            if (this.drawRecycleIcon) {
+                this.drawRecycleIcon.active = false;
             }
             this.updateDrawStackThickness(prevDrawCount);
 
@@ -1038,6 +1125,9 @@ export class BoardManager extends Component {
                         if (this.drawCountBadgeNode) {
                             this.drawCountBadgeNode.active = newCount > 0;
                         }
+                        if (this.drawRecycleIcon) {
+                            this.drawRecycleIcon.active = newCount === 0;
+                        }
                         this.updateDrawStackThickness(newCount);
                         drawnNode.setScale(1, 1, 1);
                         drawnNode.angle = 0;
@@ -1053,6 +1143,7 @@ export class BoardManager extends Component {
                                 this.showCurrentFTUEStep();
                             }
                         }
+                        this.checkOutOfMoves();
                     }
                 );
             }
@@ -1068,6 +1159,7 @@ export class BoardManager extends Component {
 
         this.refreshAllVisuals();
         this.updateHUD();
+        this.checkOutOfMoves();
     }
 
     private handleCardTap(_card: Card, stackIds: string[]): void {
@@ -1323,7 +1415,7 @@ export class BoardManager extends Component {
 
     private executeMoveToCategory(card: Card, stackIds: string[], slotIndex: number): void {
         this.undoManager.pushSnapshot(this.captureSnapshot());
-        this.moves++;
+        this.moves = Math.max(0, this.moves - 1);
         if (this.ftueActive) {
             this.tutorial.hideHand();
         } else {
@@ -1400,8 +1492,11 @@ export class BoardManager extends Component {
 
             if (completedSlot) {
                 this.handleCategoryCompleted(slotIndex);
-            } else if (slotNode) {
-                this.feedbackAnimator?.playCardPlacement(slotNode.position);
+            } else {
+                if (slotNode) {
+                    this.feedbackAnimator?.playCardPlacement(slotNode.position);
+                }
+                this.checkOutOfMoves();
             }
 
             if (this.ftueActive) {
@@ -1441,7 +1536,7 @@ export class BoardManager extends Component {
 
     private executeMoveToTableau(card: Card, stackIds: string[], targetCol: number): void {
         this.undoManager.pushSnapshot(this.captureSnapshot());
-        this.moves++;
+        this.moves = Math.max(0, this.moves - 1);
         if (this.ftueActive) {
             this.tutorial.hideHand();
         } else {
@@ -1489,6 +1584,7 @@ export class BoardManager extends Component {
         if (this.ftueActive) {
             this.advanceFTUEStep();
         }
+        this.checkOutOfMoves();
     }
 
     private handleCategoryCompleted(slotIndex: number): void {
@@ -1522,6 +1618,7 @@ export class BoardManager extends Component {
                 }, 0.25);
             } else {
                 this.isBusy = false;
+                this.checkOutOfMoves();
             }
         };
 
@@ -1578,7 +1675,7 @@ export class BoardManager extends Component {
     private refreshAllVisuals(): void {
         // Hide all cards first and guarantee clean scale/rotation (no card ever stuck squashed/rotated mid-flip!)
         this.cardNodes.forEach((n) => {
-            Tween.stopAllByTarget(n);
+            this.animator.stopCardTweens(n);
             n.setScale(1, 1, 1);
             n.angle = 0;
             n.active = false;
@@ -1749,6 +1846,7 @@ export class BoardManager extends Component {
             this.categories.getCompletedCount(),
             this.association.getTotalCategoryCount()
         );
+        this.persistBoardProgress();
     }
 
     // -------------------------------------------------------------------------
@@ -1872,6 +1970,19 @@ export class BoardManager extends Component {
             completedCategoryIds: this.categories.getCompletedCategoryIds(),
             moves: this.moves,
         };
+    }
+
+    private persistBoardProgress(): void {
+        if (!this.canPersistBoard) return;
+        try {
+            const payload = JSON.stringify({
+                snapshot: this.captureSnapshot(),
+                ftueStepIndex: this.ftueStepIndex,
+            });
+            SaveManager.saveBoardState(this.currentLevelNumber, payload);
+        } catch {
+            // Ignore serialization errors
+        }
     }
 
     private restoreSnapshot(s: GameSnapshot): void {

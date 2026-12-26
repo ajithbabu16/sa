@@ -201,7 +201,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 35
     },
     {
       "levelId": 2,
@@ -476,7 +477,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 10
     },
     {
       "levelId": 3,
@@ -987,7 +989,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 135
     },
     {
       "levelId": 4,
@@ -1506,7 +1509,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 135
     },
     {
       "levelId": 5,
@@ -2041,7 +2045,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 6,
@@ -2690,7 +2695,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 175
     },
     {
       "levelId": 7,
@@ -2989,7 +2995,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 70
     },
     {
       "levelId": 8,
@@ -3524,7 +3531,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 9,
@@ -4059,7 +4067,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 10,
@@ -4594,7 +4603,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 11,
@@ -5259,7 +5269,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 180
     },
     {
       "levelId": 12,
@@ -5566,7 +5577,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 75
     },
     {
       "levelId": 13,
@@ -6101,7 +6113,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 14,
@@ -6636,7 +6649,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 15,
@@ -7171,7 +7185,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 16,
@@ -7836,7 +7851,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 180
     },
     {
       "levelId": 17,
@@ -8143,7 +8159,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 75
     },
     {
       "levelId": 18,
@@ -8678,7 +8695,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 19,
@@ -9213,7 +9231,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 20,
@@ -9748,7 +9767,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 21,
@@ -10413,7 +10433,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 180
     },
     {
       "levelId": 22,
@@ -10720,7 +10741,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 75
     },
     {
       "levelId": 23,
@@ -11247,7 +11269,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 24,
@@ -11782,7 +11805,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 25,
@@ -12317,7 +12341,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 26,
@@ -13080,7 +13105,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 210
     },
     {
       "levelId": 27,
@@ -13387,7 +13413,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 75
     },
     {
       "levelId": 28,
@@ -13922,7 +13949,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 29,
@@ -14457,7 +14485,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     },
     {
       "levelId": 30,
@@ -14992,7 +15021,8 @@
         "drawPile": [],
         "wastePile": [],
         "layoutStatus": "not_configured"
-      }
+      },
+      "moves": 140
     }
   ]
 }
