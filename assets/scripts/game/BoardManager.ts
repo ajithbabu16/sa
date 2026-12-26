@@ -1165,7 +1165,6 @@ export class BoardManager extends Component {
         this.clearHints();
         this.tutorial.hide();
         SoundManager.playCategoryComplete();
-        this.uiManager.showToast(`Level ${this.currentLevelNumber} cleared!`, 0.8);
 
         const activeSlots = this.categories.getSlots();
         let animatedAny = false;
