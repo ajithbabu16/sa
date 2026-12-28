@@ -301,22 +301,25 @@ export class GameController extends Component {
                 const newCoins = prevCoins + reward;
                 SaveManager.setCoins(newCoins);
 
-                // Cover screen solidly with Home FIRST so newly built next-level cards NEVER flash underneath!
+                // Crossfade Home screen smoothly ON TOP of Outro immediately (zero 2s freeze!)
                 this.homeOverlay.node.setSiblingIndex(this.node.children.length - 1);
                 this.settingsPopup.node.setSiblingIndex(this.node.children.length - 1);
-                this.homeOverlay.show(nextLvl, false);
+                this.homeOverlay.show(nextLvl, true);
                 this.homeOverlay.syncCoins(prevCoins);
 
-                // Now prepare the next level silently behind the opaque Home screen (fresh!)
-                this.loadLevel(nextLvl, true);
-
+                // Defer heavy next-level card rebuild until Home is opaque (eliminates Outro CTA freeze),
+                // then hide Outro silently underneath and start the Home coin reward animation!
                 this.scheduleOnce(() => {
-                    if (!this.isValid || !this.homeOverlay.node.active) return;
-                    this.homeOverlay.playCoinRewardAnimation(reward, prevCoins, () => {
-                        this.uiManager.setCoins(newCoins);
-                        this.shopOverlay.syncCoins();
-                    });
-                }, 0.16);
+                    if (!this.isValid) return;
+                    this.victoryUI.hide();
+                    this.loadLevel(nextLvl, true);
+                    if (this.homeOverlay.node.active) {
+                        this.homeOverlay.playCoinRewardAnimation(reward, prevCoins, () => {
+                            this.uiManager.setCoins(newCoins);
+                            this.shopOverlay.syncCoins();
+                        });
+                    }
+                }, 0.24);
             };
             this.victoryUI.onReplayAllCallback = () => {
                 SaveManager.clearBoardState();

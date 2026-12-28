@@ -739,6 +739,9 @@ export class LoadingManager extends Component {
         }
 
         if (dirs.length > 0) {
+            // Warm HUD & Outro SpriteFrames explicitly so GameUIManager & LevelCompleteUI render on Frame 0 with zero delay
+            resources.loadDir('ui/hud', SpriteFrame, () => {});
+            resources.loadDir('outro', SpriteFrame, () => {});
             for (const dir of dirs) {
                 resources.loadDir(
                     dir,

@@ -55,6 +55,7 @@ export class LevelCompleteUI extends Component {
 
     private root: Node | null = null;
     private isTransitioning = false;
+    private ctaReady = false;
     private runToken = 0;
 
     protected start(): void {
@@ -76,6 +77,7 @@ export class LevelCompleteUI extends Component {
             this.nextLevel = levelNumber + 1;
         }
         this.isTransitioning = false;
+        this.ctaReady = false;
         this.runToken++;
         const token = this.runToken;
         this.node.active = true;
@@ -404,24 +406,23 @@ export class LevelCompleteUI extends Component {
             .delay(0.42)
             .to(0.28, { scale: new Vec3(1.06, 1.06, 1), angle: -1 }, { easing: 'backOut' })
             .to(0.16, { scale: new Vec3(1.0, 1.0, 1), angle: -3 }, { easing: 'sineOut' })
-            .call(() => {
-                if (!front.isValid || token !== this.runToken) return;
-                tween(front)
-                    .to(1.6, { position: new Vec3(0, cardY + 12, 2) }, { easing: 'sineInOut' })
-                    .to(1.6, { position: new Vec3(0, cardY - 6, 2) }, { easing: 'sineInOut' })
-                    .union()
-                    .repeatForever()
-                    .start();
-            })
             .start();
 
         const btnOp = btn.addComponent(UIOpacity);
         btnOp.opacity = 0;
         btn.setScale(0.84, 0.84, 1);
-        tween(btnOp).delay(0.56).to(0.22, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(btnOp)
+            .delay(0.44)
+            .call(() => {
+                if (token === this.runToken) {
+                    this.ctaReady = true;
+                }
+            })
+            .to(0.20, { opacity: 255 }, { easing: 'sineOut' })
+            .start();
         tween(btn)
-            .delay(0.56)
-            .to(0.30, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+            .delay(0.44)
+            .to(0.26, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
             .start();
     }
 
@@ -565,7 +566,7 @@ export class LevelCompleteUI extends Component {
         lbl.shadowBlur = 2;
 
         btn.on(Node.EventType.TOUCH_START, () => {
-            if (this.isTransitioning) return;
+            if (this.isTransitioning || !this.ctaReady) return;
             Tween.stopAllByTarget(btn);
             tween(btn).to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' }).start();
         });
@@ -574,14 +575,13 @@ export class LevelCompleteUI extends Component {
             tween(btn).to(0.10, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
         });
         btn.on(Node.EventType.TOUCH_END, () => {
-            if (this.isTransitioning) return;
+            if (this.isTransitioning || !this.ctaReady) return;
             this.isTransitioning = true;
             SoundManager.playCardLift();
             Tween.stopAllByTarget(btn);
             tween(btn)
-                .to(0.06, { scale: new Vec3(0.92, 0.92, 1) }, { easing: 'quadOut' })
-                .to(0.11, { scale: new Vec3(1.05, 1.05, 1) }, { easing: 'backOut' })
-                .to(0.08, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .to(0.05, { scale: new Vec3(0.93, 0.93, 1) }, { easing: 'quadOut' })
+                .to(0.08, { scale: new Vec3(1.03, 1.03, 1) }, { easing: 'sineOut' })
                 .call(() => this.proceed(isFinalOutro))
                 .start();
         });
@@ -590,15 +590,17 @@ export class LevelCompleteUI extends Component {
     }
 
     private proceed(isFinalOutro: boolean): void {
-        // Restore puzzleRoot & cleanly hide the Outro so there is NEVER a blank lingering card.
-        this.hide();
-
         if (isFinalOutro && this.onReplayAllCallback) {
+            this.hide();
             this.onReplayAllCallback();
         } else if (!isFinalOutro && this.onContinueCallback) {
+            // Let GameController crossfade Home on top smoothly before hiding Outro
             this.onContinueCallback(this.nextLevel);
         } else if (this.nextLevelScene) {
+            this.hide();
             director.loadScene(this.nextLevelScene);
+        } else {
+            this.hide();
         }
     }
 
