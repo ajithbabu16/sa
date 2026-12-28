@@ -30,6 +30,24 @@ const DESIGN_HEIGHT = 3200;
  * exact Settings gear position (-595, 1320), and exact green "Level X" CTA (0, -965).
  * No extra HUD elements (coins, banners, logo, ads badge) until requested.
  */
+interface ActiveHomeCoinFlight {
+    coin: Node;
+    popElapsed: number;
+    popDuration: number;
+    holdDelay: number;
+    flightElapsed: number;
+    flightDuration: number;
+    originX: number;
+    originY: number;
+    burstX: number;
+    burstY: number;
+    ctrlX: number;
+    ctrlY: number;
+    toX: number;
+    toY: number;
+    onArrive: () => void;
+}
+
 @ccclass('HomeScreenOverlay')
 export class HomeScreenOverlay extends Component {
     public onSettingsClicked: (() => void) | null = null;
@@ -44,6 +62,71 @@ export class HomeScreenOverlay extends Component {
     private isTransitioning = false;
     private isCoinAnimPlaying = false;
     private activeFxNodes: Node[] = [];
+    private activeCoinFlights: ActiveHomeCoinFlight[] = [];
+
+    protected update(dt: number): void {
+        if (this.activeCoinFlights.length === 0) return;
+        const step = Math.min(Math.max(dt, 0), 0.05);
+        const remaining: ActiveHomeCoinFlight[] = [];
+        const arrivedCallbacks: Array<() => void> = [];
+
+        for (const f of this.activeCoinFlights) {
+            if (!f.coin || !f.coin.isValid) {
+                arrivedCallbacks.push(f.onArrive);
+                continue;
+            }
+
+            // Phase 1: Pop out into tight central cluster
+            if (f.popElapsed < f.popDuration) {
+                f.popElapsed += step;
+                const p = Math.min(1, f.popElapsed / f.popDuration);
+                // backOut feel
+                const s = 1 - Math.pow(1 - p, 3);
+                f.coin.setPosition(
+                    f.originX + (f.burstX - f.originX) * s,
+                    f.originY + (f.burstY - f.originY) * s,
+                    10
+                );
+                const sc = 0.35 + 0.55 * s;
+                f.coin.setScale(sc, sc, 1);
+                remaining.push(f);
+                continue;
+            }
+
+            // Phase 2: Brief cluster hold before peeling off
+            if (f.holdDelay > 0) {
+                f.holdDelay -= step;
+                remaining.push(f);
+                continue;
+            }
+
+            // Phase 3: Smooth single-stream Bezier flight into HUD CoinIcon
+            f.flightElapsed += step;
+            const raw = Math.min(1, f.flightElapsed / f.flightDuration);
+            // Smooth ease-in-out accelerating gently into the HUD hit
+            const t = raw * raw * (3 - 2 * raw);
+            const inv = 1 - t;
+            const x = inv * inv * f.burstX + 2 * inv * t * f.ctrlX + t * t * f.toX;
+            const y = inv * inv * f.burstY + 2 * inv * t * f.ctrlY + t * t * f.toY;
+            f.coin.setPosition(x, y, 10);
+
+            const scale = 0.90 - 0.16 * raw + 0.12 * Math.sin(Math.PI * raw);
+            f.coin.setScale(scale, scale, 1);
+            f.coin.angle = Math.sin(raw * Math.PI * 2) * 10;
+
+            if (raw >= 1) {
+                f.coin.destroy();
+                arrivedCallbacks.push(f.onArrive);
+            } else {
+                remaining.push(f);
+            }
+        }
+
+        this.activeCoinFlights = remaining;
+        for (const cb of arrivedCallbacks) {
+            cb();
+        }
+    }
 
     public build(): void {
         if (this.built) return;
@@ -185,6 +268,7 @@ export class HomeScreenOverlay extends Component {
 
         const coinSF = resources.get('ui/hud/CCoin/spriteFrame', SpriteFrame);
         const sparkleSF = resources.get('ui/feedback/gold_sparkle/spriteFrame', SpriteFrame);
+        const glowSF = resources.get('ui/feedback/gold_glow_ring/spriteFrame', SpriteFrame);
 
         // Floating "+AMOUNT" golden label cleanly ABOVE the burst (exact Shop style!)
         const plusNode = new Node('CoinRewardFloatText');
@@ -223,20 +307,27 @@ export class HomeScreenOverlay extends Component {
             })
             .start();
 
-        // Richer visible coin stream (8 coins for +5 reward, capped at 14) with generous breathing delay
-        const coinCount = Math.min(14, Math.max(8, Math.floor(amount)));
-        const burstRadius = 96;
-        const burstDuration = 0.24;
-        const pileHold = 0.28;
-        const stagger = 0.068;
-        const flightDuration = 0.68;
+        // Exact 4-beat choreography from coin collection video.mp4:
+        // 1) Tight cluster pop above Level CTA (0.20s) -> 2) Brief hold (0.26s)
+        // 3) Single-stream peel-off (0.065s stagger) curving smoothly into HUD CoinIcon (0.56s)
+        const coinCount = Math.min(10, Math.max(8, Math.floor(amount)));
+        const popDuration = 0.20;
+        const baseHold = 0.26;
+        const launchInterval = 0.065;
+        const flightDuration = 0.56;
+        const ctrlX = originX + (targetX - originX) * 0.28;
+        const ctrlY = targetY - 260;
+
+        const amountPerHit = Math.floor(amount / coinCount);
+        const remainder = amount % coinCount;
         let arrived = 0;
+        let runningBalance = previousBalance;
 
         for (let i = 0; i < coinCount; i++) {
             const coin = new Node(`FlyingCoin_${i}`);
             coin.layer = Layers.Enum.UI_2D;
             coin.setPosition(originX, originY, 10 + i * 0.01);
-            coin.addComponent(UITransform).setContentSize(114, 114);
+            coin.addComponent(UITransform).setContentSize(112, 112);
             const sp = coin.addComponent(Sprite);
             sp.sizeMode = Sprite.SizeMode.CUSTOM;
             if (coinSF) {
@@ -246,72 +337,45 @@ export class HomeScreenOverlay extends Component {
                     if (!err && sf && sp.isValid) sp.spriteFrame = sf;
                 });
             }
-            coin.setScale(0.36, 0.36, 1);
+            coin.setScale(0.35, 0.35, 1);
             this.node.addChild(coin);
             this.activeFxNodes.push(coin);
 
-            const angle = (Math.PI * 2 * i) / coinCount + (Math.random() - 0.5) * 0.22;
-            const r = burstRadius * (0.48 + Math.random() * 0.48);
-            const burstX = originX + Math.cos(angle) * r;
-            const burstY = originY + Math.sin(angle) * r;
-            // Single unified graceful Bezier ribbon curving dead-center into the HUD CoinIcon
-            const controlX = (originX + targetX) * 0.5 + 32 + (Math.random() - 0.5) * 16;
-            const controlY = (originY + targetY) * 0.5 + 145;
+            // Tight overlapping cluster around (originX, originY)
+            const ang = (Math.PI * 2 * i) / coinCount + 0.3;
+            const rad = 22 + (i % 3) * 18;
+            const burstX = originX + Math.cos(ang) * rad;
+            const burstY = originY + Math.sin(ang) * rad;
 
-            const flightState = { t: 0 };
-            const flipState = { phase: i * 0.65 };
+            this.activeCoinFlights.push({
+                coin,
+                popElapsed: 0,
+                popDuration,
+                holdDelay: baseHold + i * launchInterval,
+                flightElapsed: 0,
+                flightDuration,
+                originX,
+                originY,
+                burstX,
+                burstY,
+                ctrlX,
+                ctrlY,
+                toX: targetX,
+                toY: targetY,
+                onArrive: () => {
+                    arrived++;
+                    runningBalance += amountPerHit + (arrived <= remainder ? 1 : 0);
+                    this.syncCoins(Math.min(finalBalance, runningBalance));
+                    this.playCoinHudHit(targetX, targetY, sparkleSF, glowSF);
+                    SoundManager.playCoinHit(arrived / coinCount);
 
-            tween(coin)
-                .delay(i * stagger)
-                .to(burstDuration, { position: new Vec3(burstX, burstY, 10), scale: new Vec3(0.98, 0.98, 1) }, { easing: 'backOut' })
-                .delay(pileHold)
-                .call(() => {
-                    tween(flipState)
-                        .to(flightDuration, { phase: flipState.phase + 11.0 }, {
-                            onUpdate: () => {
-                                if (!coin.isValid) return;
-                                const baseSc = 0.98 - 0.50 * flightState.t;
-                                const flipX = Math.max(0.24, Math.abs(Math.cos(flipState.phase)));
-                                coin.setScale(baseSc * flipX, baseSc, 1);
-                            },
-                        })
-                        .start();
-
-                    tween(flightState)
-                        .to(flightDuration, { t: 1 }, {
-                            easing: 'quadIn',
-                            onUpdate: () => {
-                                if (!coin.isValid) return;
-                                const u = flightState.t;
-                                const inv = 1 - u;
-                                const x = inv * inv * burstX + 2 * inv * u * controlX + u * u * targetX;
-                                const y = inv * inv * burstY + 2 * inv * u * controlY + u * u * targetY;
-                                coin.setPosition(x, y, 10);
-                                coin.angle = 360 * u * (i % 2 === 0 ? 1 : -1);
-                            },
-                        })
-                        .call(() => {
-                            Tween.stopAllByTarget(flipState);
-                            if (coin.isValid) coin.destroy();
-                            arrived++;
-
-                            const displayed = Math.min(
-                                finalBalance,
-                                previousBalance + Math.round((arrived / coinCount) * amount)
-                            );
-                            this.syncCoins(displayed);
-                            this.playCoinHudHit(targetX, targetY, sparkleSF, null);
-                            SoundManager.playCoinHit(arrived / coinCount);
-
-                            if (arrived >= coinCount) {
-                                this.isCoinAnimPlaying = false;
-                                this.syncCoins(finalBalance);
-                                onComplete?.();
-                            }
-                        })
-                        .start();
-                })
-                .start();
+                    if (arrived >= coinCount) {
+                        this.isCoinAnimPlaying = false;
+                        this.syncCoins(finalBalance);
+                        onComplete?.();
+                    }
+                },
+            });
         }
     }
 
@@ -412,6 +476,7 @@ export class HomeScreenOverlay extends Component {
 
     private clearCoinFx(): void {
         this.isCoinAnimPlaying = false;
+        this.activeCoinFlights = [];
         for (const n of this.activeFxNodes) {
             if (n && n.isValid) {
                 Tween.stopAllByTarget(n);
