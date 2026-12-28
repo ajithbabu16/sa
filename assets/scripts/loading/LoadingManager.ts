@@ -5,10 +5,12 @@ import {
     Component,
     director,
     error,
+    game,
     Graphics,
     Label,
     native,
     Node,
+    profiler,
     ProgressBar,
     resources,
     Sprite,
@@ -138,6 +140,12 @@ export class LoadingManager extends Component {
     private targetUiPosY: number = -1230;
 
     protected onLoad(): void {
+        try {
+            profiler?.hideStats?.();
+        } catch {
+            // ignore when profiler is uninitialized in preview
+        }
+        game.frameRate = 60;
         this.resolveNodeReferences();
         this.ensureBackgroundSpriteFrame();
         this.styleLabels();

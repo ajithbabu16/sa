@@ -233,6 +233,10 @@ export class CardRenderer extends Component {
         bg.clear();
         badge.clear();
         dg.clear();
+        // Keep unused Graphics nodes inactive so Cocos skips empty Graphics mesh submission on mobile GPUs
+        bg.node.active = false;
+        badge.node.active = false;
+        dg.node.active = false;
 
         this.mainLabel!.string = '';
         this.topLabel!.string = '';
@@ -248,6 +252,7 @@ export class CardRenderer extends Component {
                 if (CardRenderer.cachedBackFrame) {
                     this.backSprite.spriteFrame = CardRenderer.cachedBackFrame;
                 } else {
+                    bg.node.active = true;
                     // Fallback coral base while card_back.png finishes async load
                     bg.fillColor = Color.WHITE;
                     bg.roundRect(-w * 0.5, -h * 0.5, w, h, r);
@@ -275,6 +280,7 @@ export class CardRenderer extends Component {
         const showActiveWordHeader = isCategory && !!opts.categoryProgressText && opts.categoryProgressText.indexOf('0/') !== 0;
 
         if (isCategory && showActiveWordHeader && !opts.selected && !opts.hinted) {
+            bg.node.active = true;
             // Exact match to Screenshot 2 ("Tree" floating tab + white-bordered "Branch" 2/4 card)
             // Seamless warm cream face — NO abrupt horizontal seam line!
             bg.fillColor = new Color(214, 204, 190, 255);
@@ -290,6 +296,7 @@ export class CardRenderer extends Component {
             bg.roundRect(-w * 0.5 + frame, -h * 0.5 + frame + 2, w - frame * 2, h - frame * 2 - 2, Math.max(12, r - 8));
             bg.fill();
         } else if (isCategory && !opts.selected && !opts.hinted) {
+            bg.node.active = true;
             // Exact match to Screenshot 2: thick 3D sunlit gold rounded frame
             // (deep amber bottom lip #EEA012 + bright yellow-gold main rim #FFD62A + seamless warm cream face)
             bg.fillColor = new Color(238, 160, 18, 255);
@@ -310,6 +317,7 @@ export class CardRenderer extends Component {
                 this.faceSprite.spriteFrame = CardRenderer.cachedFaceFrame;
                 this.faceSpriteNode.active = true;
             } else {
+                bg.node.active = true;
                 bg.fillColor = Color.WHITE;
                 bg.roundRect(-w * 0.5, -h * 0.5 + 2, w, h - 2, r);
                 bg.fill();
@@ -321,6 +329,7 @@ export class CardRenderer extends Component {
             }
 
             if (isHighlighted) {
+                badge.node.active = true;
                 badge.lineWidth = 12;
                 badge.strokeColor = opts.selected ? this.colorSelected : this.colorHint;
                 badge.roundRect(-w * 0.5, -h * 0.5, w, h, r);
@@ -341,6 +350,7 @@ export class CardRenderer extends Component {
                 return;
             }
             if (showActiveWordHeader) {
+                badge.node.active = true;
                 // Exact match to Screenshot 2: floating gold pill cleanly ABOVE the white card top edge
                 const tabW = w * 0.94;
                 const tabH = 60;
@@ -374,6 +384,7 @@ export class CardRenderer extends Component {
                 this.bottomLabel!.color = new Color(157, 97, 41, 255);
                 this.bottomLabel!.fontSize = 36;
             } else {
+                dg.node.active = true;
                 // Exact match to Screenshot 2 ("Birds" 0/5):
                 // - Clean rounded card with NO protruding yellow tab
                 // - Concave 4-point shaded gold diamond emblem above title

@@ -168,19 +168,26 @@ export class LevelCompleteUI extends Component {
             token
         );
         const raysOp = raysNode.addComponent(UIOpacity);
-        raysOp.opacity = 225;
+        raysOp.opacity = 0;
         tween(raysNode).by(14, { angle: -360 }).repeatForever().start();
         tween(raysOp)
-            .to(2.0, { opacity: 255 }, { easing: 'sineInOut' })
-            .to(2.0, { opacity: 175 }, { easing: 'sineInOut' })
-            .union()
-            .repeatForever()
+            .delay(0.28)
+            .to(0.26, { opacity: 225 }, { easing: 'sineOut' })
+            .call(() => {
+                if (!raysNode.isValid || token !== this.runToken) return;
+                tween(raysOp)
+                    .to(2.0, { opacity: 255 }, { easing: 'sineInOut' })
+                    .to(2.0, { opacity: 175 }, { easing: 'sineInOut' })
+                    .union()
+                    .repeatForever()
+                    .start();
+            })
             .start();
 
         // Soft pulsing warm golden halo ring
         const glowRing = this.loadSpriteNode(root, 'ui/feedback/gold_glow_ring/spriteFrame', 'OutroGlowRing', 0, cardY, 780, 780, 1, false, token);
         const glowOp = glowRing.addComponent(UIOpacity);
-        glowOp.opacity = 120;
+        glowOp.opacity = 0;
         tween(glowRing)
             .to(1.8, { scale: new Vec3(1.10, 1.10, 1) }, { easing: 'sineInOut' })
             .to(1.8, { scale: new Vec3(0.95, 0.95, 1) }, { easing: 'sineInOut' })
@@ -188,10 +195,17 @@ export class LevelCompleteUI extends Component {
             .repeatForever()
             .start();
         tween(glowOp)
-            .to(1.8, { opacity: 205 }, { easing: 'sineInOut' })
-            .to(1.8, { opacity: 95 }, { easing: 'sineInOut' })
-            .union()
-            .repeatForever()
+            .delay(0.28)
+            .to(0.26, { opacity: 140 }, { easing: 'sineOut' })
+            .call(() => {
+                if (!glowRing.isValid || token !== this.runToken) return;
+                tween(glowOp)
+                    .to(1.8, { opacity: 205 }, { easing: 'sineInOut' })
+                    .to(1.8, { opacity: 95 }, { easing: 'sineInOut' })
+                    .union()
+                    .repeatForever()
+                    .start();
+            })
             .start();
 
         // 3. Crown + Red/Cream celebration ribbon banner with properly centered text
@@ -346,36 +360,38 @@ export class LevelCompleteUI extends Component {
         const btn = this.buildCTAButton(root, btnText, 0, btnY, btnW, btnH, isFinalOutro, token);
 
         // ---------------------------------------------------------------------
-        // Smooth Choreography Entrance (NO thin vertical sliver glitch!)
+        // Smooth Choreography Entrance:
+        // 1) OutroBg fades in completely (0.00s -> 0.26s) over the puzzle screen
+        // 2) Only AFTER OutroBg is opaque do the ribbon & outro cards pop in!
         // ---------------------------------------------------------------------
-        tween(rootOpacity).to(0.28, { opacity: 255 }, { easing: 'quadOut' }).start();
+        tween(rootOpacity).to(0.26, { opacity: 255 }, { easing: 'quadOut' }).start();
 
         bannerContainer.setPosition(0, ribbonY + 80, 4);
         bannerContainer.setScale(0.88, 0.88, 1);
-        tween(bannerOp).delay(0.08).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(bannerOp).delay(0.26).to(0.22, { opacity: 255 }, { easing: 'sineOut' }).start();
         tween(bannerContainer)
-            .delay(0.08)
-            .to(0.36, { position: new Vec3(0, ribbonY, 4), scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+            .delay(0.26)
+            .to(0.32, { position: new Vec3(0, ribbonY, 4), scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
             .start();
 
         const blOp = backLeft.addComponent(UIOpacity);
         blOp.opacity = 0;
         backLeft.setScale(0.76, 0.76, 1);
         backLeft.angle = -2;
-        tween(blOp).delay(0.16).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(blOp).delay(0.34).to(0.22, { opacity: 255 }, { easing: 'sineOut' }).start();
         tween(backLeft)
-            .delay(0.16)
-            .to(0.38, { scale: new Vec3(1, 1, 1), angle: -14 }, { easing: 'backOut' })
+            .delay(0.34)
+            .to(0.34, { scale: new Vec3(1, 1, 1), angle: -14 }, { easing: 'backOut' })
             .start();
 
         const brOp = backRight.addComponent(UIOpacity);
         brOp.opacity = 0;
         backRight.setScale(0.76, 0.76, 1);
         backRight.angle = 2;
-        tween(brOp).delay(0.20).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(brOp).delay(0.38).to(0.22, { opacity: 255 }, { easing: 'sineOut' }).start();
         tween(backRight)
-            .delay(0.20)
-            .to(0.38, { scale: new Vec3(1, 1, 1), angle: 13 }, { easing: 'backOut' })
+            .delay(0.38)
+            .to(0.34, { scale: new Vec3(1, 1, 1), angle: 13 }, { easing: 'backOut' })
             .start();
 
         // Smooth fade + gentle pop scale (replaces squashed sliver!)
@@ -383,10 +399,10 @@ export class LevelCompleteUI extends Component {
         fOp.opacity = 0;
         front.setScale(0.76, 0.76, 1);
         front.angle = 0;
-        tween(fOp).delay(0.24).to(0.26, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(fOp).delay(0.42).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
         tween(front)
-            .delay(0.24)
-            .to(0.30, { scale: new Vec3(1.06, 1.06, 1), angle: -1 }, { easing: 'backOut' })
+            .delay(0.42)
+            .to(0.28, { scale: new Vec3(1.06, 1.06, 1), angle: -1 }, { easing: 'backOut' })
             .to(0.16, { scale: new Vec3(1.0, 1.0, 1), angle: -3 }, { easing: 'sineOut' })
             .call(() => {
                 if (!front.isValid || token !== this.runToken) return;
@@ -402,10 +418,10 @@ export class LevelCompleteUI extends Component {
         const btnOp = btn.addComponent(UIOpacity);
         btnOp.opacity = 0;
         btn.setScale(0.84, 0.84, 1);
-        tween(btnOp).delay(0.42).to(0.24, { opacity: 255 }, { easing: 'sineOut' }).start();
+        tween(btnOp).delay(0.56).to(0.22, { opacity: 255 }, { easing: 'sineOut' }).start();
         tween(btn)
-            .delay(0.42)
-            .to(0.32, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+            .delay(0.56)
+            .to(0.30, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
             .start();
     }
 
@@ -419,15 +435,24 @@ export class LevelCompleteUI extends Component {
         sp.sizeMode = Sprite.SizeMode.CUSTOM;
         parent.addChild(n);
 
-        resources.load(path, SpriteFrame, (err, sf) => {
-            if (!this.isValid || token !== this.runToken || err || !sf || !sp.isValid) return;
+        const applyFrame = (sf: SpriteFrame) => {
+            if (!this.isValid || token !== this.runToken || !sp.isValid) return;
             sp.spriteFrame = sf;
             const rect = sf.rect;
             if (rect.width > 0 && rect.height > 0) {
                 const scale = Math.max(targetW / rect.width, targetH / rect.height);
                 ut.setContentSize(rect.width * scale, rect.height * scale);
             }
-        });
+        };
+        const cached = resources.get(path, SpriteFrame);
+        if (cached) {
+            applyFrame(cached);
+        } else {
+            resources.load(path, SpriteFrame, (err, sf) => {
+                if (err || !sf) return;
+                applyFrame(sf);
+            });
+        }
         return n;
     }
 

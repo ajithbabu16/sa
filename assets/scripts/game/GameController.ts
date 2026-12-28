@@ -1,4 +1,4 @@
-import { _decorator, Component, error, Layers, Node, resources, Sprite, SpriteFrame, tween, UIOpacity, UITransform } from 'cc';
+import { _decorator, Component, error, game, Layers, Node, profiler, resources, Sprite, SpriteFrame, tween, UIOpacity, UITransform } from 'cc';
 import { BoardManager } from './BoardManager';
 import { GameUIManager } from './GameUIManager';
 import { Level1Builder } from './Level1Builder';
@@ -40,6 +40,12 @@ export class GameController extends Component {
     private pendingFreshDealAnim = false;
 
     protected start(): void {
+        try {
+            profiler?.hideStats?.();
+        } catch {
+            // ignore when profiler is uninitialized in preview
+        }
+        game.frameRate = 60;
         this.node.layer = Layers.Enum.UI_2D;
         this.bootstrap();
     }
