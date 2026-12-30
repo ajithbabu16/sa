@@ -267,6 +267,16 @@ export class BoardManager extends Component {
                         (levelNum === 1 || parsed.snapshot.moves > 0)
                     ) {
                         this.restoreSnapshot(parsed.snapshot);
+                        // Safety guard: the exposed top card of every non-empty tableau column must always be face-up
+                        for (let c = 0; c < 4; c++) {
+                            const col = this.columns.getColumn(c);
+                            if (col.length > 0) {
+                                const topCard = this.deck.getCard(col[col.length - 1]);
+                                if (topCard && !topCard.faceUp) {
+                                    topCard.faceUp = true;
+                                }
+                            }
+                        }
                         if (typeof parsed.ftueStepIndex === 'number' && parsed.ftueStepIndex >= 0) {
                             this.ftueStepIndex = parsed.ftueStepIndex;
                             if (
@@ -1476,6 +1486,7 @@ export class BoardManager extends Component {
                         cardToFlip.faceUp = true;
                         revComp.refreshVisual();
                         SoundManager.playCardFlip();
+                        this.persistBoardProgress();
                     });
                 }
             }
@@ -1573,6 +1584,7 @@ export class BoardManager extends Component {
                     cardToFlip.faceUp = true;
                     revComp.refreshVisual();
                     SoundManager.playCardFlip();
+                    this.persistBoardProgress();
                 });
             }
         }
